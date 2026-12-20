@@ -1,214 +1,183 @@
-/**
- * @file main.cpp
- * @brief 2804 双电机：测试 motor_torque() 与 motor_speed() 是否生效（ESP32-S3）
+/* ============================================================================
+ *  轮足机器人 · 舵机调试台
  *
- * 流程：
- *   0) 双路编码器自检（A/B 经 STM32 UART 帧）
- *   1) motor_foc_init()
- *   2) 【测 motor_torque】两台都设为 torque=0.10（Uq≈0.8V）跑 1.5 s → 看 ang 是否持续增大
- *   3) 撤力矩，自由滑行 0.5 s
- *   4) 【测 motor_speed】两台都设目标 2.0 rad/s 跑 8 s → 看 ang 每秒 +≈2.0 rad、Uq 很小
- *   5) 停输出 + 打印汇总
+ *  ⚠ 这是 ESP32-S3 固件，必须用 PlatformIO 构建：
+ *        pio run
+ *    或者 VSCode 里 Ctrl+Shift+B（已配好 .vscode/tasks.json）
  *
- * 日志里每行都带 M0 / M1（两台电机），单位：ang=弧度, spd=rad/s, Uq=伏特。
- * 判读：
- *   - motor_torque 生效：阶段 2 里 ang 明显增大（静止→加速到十几 rad/s），Uq≈±0.8V
- *   - motor_speed  生效：阶段 4 里 ang 每隔 1000 ms 增加 ≈2.0 rad（跨 2π 会跳回），Uq 只有零点几伏
- *   - 都不动：先查 12V、相线、编码器探针（A/B 应为 9/10 有效）
- *
- * 其他版本（都在 lib/examples/ 下，复制回本文件即可）：
- *   - motor_both.cpp   : 双电机同时速度环（带 1 ms 节拍对齐、停转保护、日志降频）
- *   - Motor_test.cpp   : 单电机全套（APP_MODE=2 标定 / 7 开环 / 4 逐相 / 6 静态 / 1 自检 / 0 只看编码器）
- */
+ *    不要用 C/C++ 扩展的 "gcc 编译当前文件" —— 那是 Windows 本机 x86 编译器，
+ *    既没有 xtensa 工具链也没有 ESP-IDF 头文件，编不出能烧的固件。
+ * ========================================================================== */
 
-// ================================================================
-// 参数区 —— 改这里
-// ================================================================
-#define TORQUE_TEST_VALUE     0.10f   // 归一化 [-1, 1]；实际 Uq = 值 × TORQUE_MAX_V(8V) = 0.8V
-#define TORQUE_TEST_MS        1500    // motor_torque 阶段时长 (ms)
-#define TORQUE_ZERO_MS        500     // 撤力矩后滑行时长 (ms)
-
-#define SPEED_TEST_VALUE      2.0f    // motor_speed 阶段目标速度 (rad/s)，两台相同
-#define SPEED_TEST_MS         8000    // motor_speed 阶段时长 (ms)
-
-#define CTRL_STEP_US          1000    // 控制周期 1 ms
-// ================================================================
+#if !defined(ESP_PLATFORM)
+#error "这是 ESP32 固件，请用 PlatformIO 构建：pio run（不要用 gcc 直接编译 main.c）"
+#endif
 
 #include <stdio.h>
-#include <math.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_log.h"
-#include "esp_rom_sys.h"
-#include "esp_system.h"
 #include "esp_timer.h"
 
-#include "esp_hw_link.h"
-#include "foc_config.h"
+#include "console_io.h"
+#include "servo_bus.h"
+#include "servo_cal.h"
+#include "servo_core.h"
+#include "leg_cal.h"
+#include "ble_link.h"
+#include "ble_cmd.h"
+#include "leg_motion.h"
+#include "app_menu.h"
+#include "jump_lab.h"
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
+/* ============================================================
+ *  ★ 一键切换：上电跑哪一页
+ *
+ *    0 = 跳跃实验台（单舵机台架，当前在用）
+ *    1 = 旧调试台 app_run（代码全部保留，切换只需要改这一个数字）
+ * ============================================================ */
+#define USE_OLD_DEBUG_UI   1
 
-static const char *TAG = "TEST_API";
+/* ============================================================
+ *  蓝牙 → 串口输入 桥接
+ *
+ *  把手机发来的字符塞进 console_io 的按键队列，
+ *  这样**手机连上就能操作同一套菜单**（双通道并存：
+ *  串口和蓝牙谁发都能用，同一个队列先到先处理）。
+ *
+ *  ⚠ 这个回调在 BLE 任务上下文执行，只做入队，不做慢操作。
+ * ============================================================ */
+/* ============================================================
+ *  蓝牙 -> 指令层
+ *
+ *  ★ 2026-12-02 改：不再把 App 字节直接灌进 console 菜单队列。
+ *    旧做法是「手机也能操作调试菜单」，但 App 发 "H 120" 会被拆成
+ *    h/e/空格/1/2/0 逐个当按键，菜单立刻乱掉。
+ *
+ *    现在：
+ *      - 收字节 -> 攒成「整行」-> 交给 ble_cmd_handle_line
+ *      - 以 T 开头的行由 ble_cmd 转给 console（终端调试台仍能复用菜单）
+ *
+ *  ⚠ 回调在 BLE 任务上下文，只做攒行 + 轻量分发，不做慢操作。
+ * ============================================================ */
+#if USE_OLD_DEBUG_UI
+static char   s_line_buf[160];
+static int    s_line_len = 0;
 
-// ================================================================
-// 1 ms 节拍对齐（两路 motor_update 的执行时间不额外占用周期）
-// ================================================================
-static void pace_1ms(int64_t *t_next)
+static void on_ble_data(const char *data, int len)
 {
-    *t_next += CTRL_STEP_US;
-    int64_t now = esp_timer_get_time();
-    if (now < *t_next) {
-        esp_rom_delay_us((uint32_t)(*t_next - now));
-    } else {
-        *t_next = now;   // 落后：重新对齐，不追帧
-    }
-}
+    if (!data || len <= 0) return;
 
-// ================================================================
-// 双路编码器自检（经 STM32 UART 帧）
-// ================================================================
-static bool enc_probe_both(void)
-{
-    ESP_LOGI(TAG, "--- 编码器自检 (双路, 经 STM32 UART) ---");
+    for (int i = 0; i < len; i++) {
+        char c = data[i];
 
-    if (!enc_init(0, ENCODER_I2C_SDA_GPIO_0, ENCODER_I2C_SCL_GPIO_0)) {
-        ESP_LOGE(TAG, "enc_init 失败");
-        return false;
-    }
+        if (c == '\r' || c == '\n') {
+            if (s_line_len > 0) {
+                s_line_buf[s_line_len] = 0;
+                printf("[BLE<-] %s\n", s_line_buf);
+                ble_cmd_handle_line(s_line_buf);
+                s_line_len = 0;
+            }
+            continue;
+        }
 
-    int ok0 = 0, ok1 = 0;
-
-    for (int i = 0; i < 10; i++) {
-        float a = enc_read_raw(0);
-        float b = enc_read_raw(1);
-        if (a >= 0.0f) ok0++;
-        if (b >= 0.0f) ok1++;
-        ESP_LOGI(TAG, "  [%02d] A=%8.3f rad  B=%8.3f rad  (-1 = 读取失败)",
-                 i, (double)((a >= 0.0f) ? a : -1.0f), (double)((b >= 0.0f) ? b : -1.0f));
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-
-    ESP_LOGI(TAG, "A 路: %d/10 有效    B 路: %d/10 有效", ok0, ok1);
-
-    if (ok0 == 0 && ok1 == 0) {
-        ESP_LOGE(TAG, "两路编码器都无应答 -> 检查 STM32 是否在发帧 (UART/共地)、供电");
-        return false;
-    }
-    if (ok0 == 0) ESP_LOGW(TAG, "A 路无效 -> 0 号电机不会正常转");
-    if (ok1 == 0) ESP_LOGW(TAG, "B 路无效 -> 1 号电机不会正常转");
-    return true;
-}
-
-// ================================================================
-// 测试主体：先 motor_torque，再 motor_speed
-// ================================================================
-static void test_motor_apis(void)
-{
-    if (!enc_probe_both()) {
-        ESP_LOGE(TAG, "编码器不可用, 中止");
-        return;
-    }
-
-    motor_foc_init();
-    motor_torque(0, 0.0f);
-    motor_torque(1, 0.0f);
-    vTaskDelay(pdMS_TO_TICKS(100));
-
-    int64_t t_next = esp_timer_get_time();
-
-    // ============================================================
-    // 1) motor_torque(id, torque)：给归一化力矩，直接输出电压
-    // ============================================================
-    ESP_LOGW(TAG, "--- [1/2] motor_torque: 两台 torque=%.2f (Uq≈%.2fV), %d ms ---",
-             (double)TORQUE_TEST_VALUE, (double)(TORQUE_TEST_VALUE * TORQUE_MAX_V), TORQUE_TEST_MS);
-    motor_torque(0, TORQUE_TEST_VALUE);
-    motor_torque(1, TORQUE_TEST_VALUE);
-
-    for (int ms = 0; ms < TORQUE_TEST_MS; ms++) {
-        motor_update(0);
-        motor_update(1);
-        pace_1ms(&t_next);
-
-        if ((ms % 500) == 0) {
-            ESP_LOGI(TAG, "  torque t=%4dms | M0 ang=%.3f spd=%6.2f Uq=%+5.2fV | M1 ang=%.3f spd=%6.2f Uq=%+5.2fV",
-                     ms,
-                     (double)enc_get_cached_angle(0), (double)enc_get_speed(0), (double)motor_get_uq(0),
-                     (double)enc_get_cached_angle(1), (double)enc_get_speed(1), (double)motor_get_uq(1));
+        if (s_line_len < (int)sizeof(s_line_buf) - 1) {
+            s_line_buf[s_line_len++] = c;
+        } else {
+            /* 行太长：丢弃并清空，等下一个换行重新开始 */
+            s_line_len = 0;
         }
     }
-
-    // 撤力矩，滑行 0.5 s
-    motor_torque(0, 0.0f);
-    motor_torque(1, 0.0f);
-    for (int ms = 0; ms < TORQUE_ZERO_MS; ms++) {
-        motor_update(0);
-        motor_update(1);
-        pace_1ms(&t_next);
-    }
-    ESP_LOGI(TAG, "  [判读] ang 应持续增大、Uq≈±%.2fV -> motor_torque 生效",
-             (double)(TORQUE_TEST_VALUE * TORQUE_MAX_V));
-
-    // ============================================================
-    // 2) motor_speed(id, target_speed)：速度环，目标 rad/s
-    // ============================================================
-    ESP_LOGW(TAG, "--- [2/2] motor_speed: 两台目标 %.2f rad/s, %d ms ---",
-             (double)SPEED_TEST_VALUE, SPEED_TEST_MS);
-    motor_speed(0, SPEED_TEST_VALUE);
-    motor_speed(1, SPEED_TEST_VALUE);
-
-    for (int ms = 0; ms < SPEED_TEST_MS; ms++) {
-        motor_update(0);
-        motor_update(1);
-        pace_1ms(&t_next);
-
-        if ((ms % 1000) == 0) {
-            ESP_LOGI(TAG, "  speed  t=%4dms | M0 ang=%.3f spd=%5.2f Uq=%+5.2fV | M1 ang=%.3f spd=%5.2f Uq=%+5.2fV",
-                     ms,
-                     (double)enc_get_cached_angle(0), (double)enc_get_speed(0), (double)motor_get_uq(0),
-                     (double)enc_get_cached_angle(1), (double)enc_get_speed(1), (double)motor_get_uq(1));
-        }
-    }
-
-    motor_torque(0, 0.0f);
-    motor_torque(1, 0.0f);
-
-    ESP_LOGI(TAG, "  [判读] ang 每 1000ms 增加 ≈%.1f rad、Uq 很小 -> motor_speed 生效 (spd 单帧噪声大, 以 ang 为准)",
-             (double)SPEED_TEST_VALUE);
-    ESP_LOGW(TAG, "--- 测试结束, 已停止输出 ---");
-    while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-// ================================================================
-// 入口
-// ================================================================
+#endif  /* USE_OLD_DEBUG_UI：下面是旧台的看门狗任务 */
+
+#if USE_OLD_DEBUG_UI
+/* ============================================================
+ *  心跳看门狗
+ *
+ *  BLE 连接后，如果 App 300ms 没发 V/H（比如卡死、后台被系统杀掉、
+ *  走出蓝牙范围），应该让机器人停下来。
+ *
+ *  ⚠ 当前固件还没有「运动执行层」（电机/轮子还没接），
+ *     所以这里只做**检测 + 打印**，等运动层接上后在这里调停车。
+ * ============================================================ */
+#define CMD_TIMEOUT_MS   300
+#define WDT_PERIOD_MS    50
+
+/* 看门狗：BLE 连着但 300ms 没收到 V/H -> 已经由 ble_cmd 内部把速度清零，
+ * 这里只负责在串口上打印告警（真正的停车逻辑在 ble_cmd_status_task 里）。 */
+static void cmd_watchdog_task(void *arg)
+{
+    (void)arg;
+    bool warned = false;
+
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(WDT_PERIOD_MS));
+
+        if (!ble_link_is_connected()) { warned = false; continue; }
+
+        bool alive = (ble_cmd_get_mode() == 0) ? ble_cmd_link_alive(CMD_TIMEOUT_MS) : true;
+
+        if (!alive && !warned) {
+            printf("[看门狗] 已 %d ms 没收到 V 指令，速度已归零\n", CMD_TIMEOUT_MS);
+            warned = true;
+        } else if (alive && warned) {
+            warned = false;
+        }
+    }
+}
+
+#endif  /* USE_OLD_DEBUG_UI */
+
+/* ⚠ 必须是 extern "C"：ESP-IDF 的启动代码（app_startup.c，C 语言）按 C 符号 `app_main` 调用。
+ *    本文件是 .cpp，不加 extern "C" 会被 C++ 改名成 _Z8app_mainv → 链接时报
+ *    "undefined reference to app_main"。 */
 extern "C" void app_main(void)
 {
-    esp_reset_reason_t rr = esp_reset_reason();
-    ESP_LOGW(TAG, ">>> 复位原因 = %d %s",
-             (int)rr,
-             (rr == ESP_RST_POWERON)  ? "(上电/手动复位, 正常)" :
-             (rr == ESP_RST_BROWNOUT) ? "((!!) BROWNOUT 欠压掉电!!)" :
-             (rr == ESP_RST_SW)       ? "(软件复位)" :
-             (rr == ESP_RST_PANIC)    ? "((!!) PANIC 崩溃!!)" :
-             (rr == ESP_RST_TASK_WDT) ? "((!!) 任务看门狗!!)" : "(其他)");
+    /* ============================================================
+     *  ★ 2026-12-02：上电只跑「跳跃实验台」（单舵机台架）
+     *
+     *  为了减少前期加载，下面这些**旧调试台**的初始化全部注释掉了：
+     *  上电自检、四只归位、运动层初始化、蓝牙初始化和看门狗任务。
+     *  代码一行没删 —— 切回旧调试台只需要把 USE_OLD_DEBUG_UI 改成 1，
+     *  下面 #if 里的初始化块和入口会**一起**切过去（不用再手改调用）。
+     * ============================================================ */
+    console_init();              /* 无缓冲 stdout + 按键任务（新页也要） */
+    servo_bus_init();            /* UART2: GPIO12 TX / GPIO13 RX, 115200（合并后按 robot 引脚） */
 
-    ESP_LOGI(TAG, "=================================================");
-    ESP_LOGI(TAG, " 2804 FOC 双电机 接口测试   VBUS=%.1fV", (double)VBUS);
-    ESP_LOGI(TAG, " 电机0: 相线 %d/%d/%d  编码器A  PP=%d  OFFSET=%.4f rad",
-             MOTOR_PHASE_A_GPIO_0, MOTOR_PHASE_B_GPIO_0, MOTOR_PHASE_C_GPIO_0,
-             POLAR_PAIRS, (double)ELEC_ANGLE_OFFSET);
-    ESP_LOGI(TAG, " 电机1: 相线 %d/%d/%d  编码器B  PP=%d  OFFSET=%.4f rad",
-             MOTOR_PHASE_A_GPIO_1, MOTOR_PHASE_B_GPIO_1, MOTOR_PHASE_C_GPIO_1,
-             POLAR_PAIRS_1, (double)ELEC_ANGLE_OFFSET_1);
-    ESP_LOGI(TAG, " 编码器: STM32 经 UART1 (RX=GPIO10, 115200), ENC_SOURCE_UART=%d, FOC_DEBUG_PRINT=%d",
-             ENC_SOURCE_UART, FOC_DEBUG_PRINT);
-    ESP_LOGI(TAG, " 测试: motor_torque(%.2f × 两台 × %dms) -> motor_speed(%.2f rad/s × 两台 × %dms)",
-             (double)TORQUE_TEST_VALUE, TORQUE_TEST_MS, (double)SPEED_TEST_VALUE, SPEED_TEST_MS);
-    ESP_LOGI(TAG, "=================================================");
-    vTaskDelay(pdMS_TO_TICKS(500));
+#if USE_OLD_DEBUG_UI   /* ======== 旧调试台(app_run)的初始化 ======== */
+    servo_cal_init();            /* NVS：调试程序标定（水平/竖直角、上电角度） */
+    leg_cal_init();              /* NVS：腿部标定（零位/限位/方向/修正），命名空间 legcal */
 
-    test_motor_apis();
+    vTaskDelay(pdMS_TO_TICKS(200));
+
+    /* ★ 2026-12-11：开机自检与设置**全部去掉**（按你的要求）。
+     *   不再下发 PMOD1、不再归位、不再写启动位(PCSD)。
+     *   上电后舵机保持自己 EEPROM 里记录的上电位置，所有动作由主菜单人工触发：
+     *     [1] 调零（p 设上电自启位）  [2] 回0位  [3] 模式设定  [4] 跳跃测试 */
+    printf("[开机] 无自检 / 无归位 / 无设置：舵机按自己记录的上电位置待机\n");
+    /* 运动层：读回两条腿实际姿态，对齐内部缓存（不动作） */
+    if (!leg_motion_init()) {
+        printf("[运动层] 警告：有舵机读不回位置，腿高/回零会失败\n");
+    }
+
+    ble_link_init();
+    ble_link_set_rx_callback(on_ble_data);   /* 手机发来的整行 -> ble_cmd */
+    /* ★ v2: 断连回调（之前 ble_cmd_on_disconnect 从未被调用）+ 阻塞动作 worker */
+    ble_link_set_disconnect_callback(ble_cmd_on_disconnect);
+    ble_cmd_worker_start();
+
+    xTaskCreate(cmd_watchdog_task, "cmdwdt",  3072, NULL, 3, NULL);
+    xTaskCreate(ble_cmd_status_task, "bletx", 4096, NULL, 2, NULL);
+#endif  /* ============================ 旧调试台初始化结束 ============================ */
+
+    /* ★ 入口也受同一个宏控制 —— 之前这里是无条件 jump_lab_run()，
+     *   所以把宏改成 1 只切了初始化、页面还是新的，等于没切。
+     *   现在 A/B 两套（初始化 + 主循环）由同一个数字一起切。 */
+#if USE_OLD_DEBUG_UI
+    app_run();                   /* 旧调试台主循环，永不返回 */
+#else
+    jump_lab_run();              /* 跳跃实验台主循环，永不返回 */
+#endif
 }

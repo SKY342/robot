@@ -566,6 +566,18 @@ void motor_speed(int id, float target_speed) {
     pid_reset(&m->speed_pid);
 }
 
+/* ★ 2026-12-20 合并新增：1ms 周期更新速度目标，不重置速度环积分。
+ *   只在「不在速度模式」时重置 PID —— 首次进入/从力矩或位置模式切换时。 */
+void motor_speed_set_target(int id, float target_speed) {
+    if (id >= MOTOR_MAX_NUM || !g_motor[id].initialized) return;
+    motor_state_t* m = &g_motor[id];
+    if (m->mode != MODE_SPEED) {
+        m->mode = MODE_SPEED;
+        pid_reset(&m->speed_pid);
+    }
+    m->target_speed = target_speed;
+}
+
 // ★ 新增: 开环速度模式 (完全不读编码器)
 //   电角度由 target_speed × 极对数 自行推演, 用于:
 //     1) 验证三相/驱动板/相序是否正常 (不依赖编码器和标定)

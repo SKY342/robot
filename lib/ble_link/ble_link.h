@@ -1,0 +1,49 @@
+#ifndef BLE_LINK_H
+#define BLE_LINK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/* 手机蓝牙列表里看到的名字。
+ * 必须和 common.h 里的 BLE_DEVICE_NAME 保持一致。 */
+#define BLE_LINK_NAME "WheelFoot_Servo"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 启动 BLE：初始化 NimBLE、注册 GAP/GATT，开始广播。
+ * 在 app_main 里、servo_bus_init() 之后调用。
+ * 名字见 BLE_DEVICE_NAME（手机蓝牙列表里搜这个）。 */
+void ble_link_init(void);
+
+/* 手机是否已连上 */
+bool ble_link_is_connected(void);
+
+/* 本机蓝牙 MAC 字符串，手机扫描时用来确认是哪一台 */
+const char *ble_link_addr(void);
+
+/* 取走接收缓冲区里的内容（手机发过来的字节）。
+ * 返回实际拷贝的字节数，0 表示没有新数据。缓冲区会被清空。 */
+int ble_link_read(char *buf, size_t sz);
+
+/* 主动给手机发一条文本（走 TX 特征通知） */
+int ble_link_send(const char *msg);
+
+/* 注册「收到手机数据」的回调。
+ * 用途：把手机发的字节转给 console_io，实现蓝牙终端。
+ * 回调在 BLE 任务里执行，**不要在里面做慢操作**。 */
+typedef void (*ble_link_rx_fn)(const char *data, int len);
+void ble_link_set_rx_callback(ble_link_rx_fn fn);
+
+/* ★ v2 (2026-12-16)：断连回调
+ *   之前 ble_cmd_on_disconnect() 定义了却没人调用 → 断开后速度/模式残留。
+ *   现在 gatt_svc 的 DISCONNECT 事件里会调 ble_link_notify_disconnect()。 */
+typedef void (*ble_link_disc_fn)(void);
+void ble_link_set_disconnect_callback(ble_link_disc_fn fn);
+void ble_link_notify_disconnect(void);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* BLE_LINK_H */

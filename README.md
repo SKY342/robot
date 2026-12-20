@@ -2,6 +2,15 @@
 
 本 README 说明 `src/main.cpp` 怎么用：如何选择工作模式、烧录、看日志、做标定，以及常见故障怎么判断。
 
+> **2026-12-20 合并更新**：`esp32_wheel_foot` 的舵机/腿/BLE/菜单组件已迁入 `lib/`。
+> **当前 `src/main.cpp` 是旧舵机调试台入口**（`USE_OLD_DEBUG_UI=1`，串口菜单 + BLE，**不含 FOC/drive 任务**，
+> BLE 的 `V` 不会驱动电机）；FOC 台架测试与 `leg_text` 备用入口在 `lib/example/`
+> （`foc_bench_run()` / `leg_text_run()`，不参与编译）。
+> 新增 `lib/`（`servo_bus / servo_cal / leg_cal / leg_ik / leg_motion / ble_link / ble_cmd / drive / ...`）、
+> 引脚变化（**舵机 UART2 = GPIO12/13**）、板级配置（N16R8 / 16MB / singleapp_large）以及
+> **`V` 接电机的待标定参数**，一律见 [FUSION_NOTES.md](FUSION_NOTES.md)。
+> 本文下面 4~5 节讲的 `APP_MODE` 编号测试代码在 `archive/foc_variants/`。
+
 ---
 
 ## 1. 项目概览

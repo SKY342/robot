@@ -57,3 +57,5 @@ Desktop.ini
 # ---------- 本机工具运行态 ----------
 # DSH 连接 MATLAB 的运行态目录（MCP Server 临时文件 + MATLAB 预置项）
 .dsh-matlab/
+# 2026-12-20 目录权限修复留下的备份/回滚脚本（不属于工程代码）
+.acl-recovery/

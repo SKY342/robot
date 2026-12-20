@@ -62,6 +62,18 @@ void motor_torque(int id, float torque);
 void motor_speed(int id, float target_speed);
 
 /**
+ * @brief 速度环目标更新（不重置 PID）
+ * @param id           电机编号 (0 或 1)
+ * @param target_speed 目标速度 (rad/s)
+ *
+ * ★ 2026-12-20 合并新增：motor_speed() 每次调用都会 pid_reset()，适合"切模式"这种
+ *   一次性调用；但整车控制里目标每 1ms 都在变（斜坡/遥控），若每周期调 motor_speed()
+ *   会把积分一直清零导致速度环只剩 P。本函数只在"当前不是速度模式"时重置 PID，
+ *   其余情况只更新目标值，供 1ms 控制任务周期调用。
+ */
+void motor_speed_set_target(int id, float target_speed);
+
+/**
  * @brief 开环速度控制 ★新增 (完全不读编码器)
  * @param id           电机编号 (0 或 1)
  * @param target_speed 目标机械速度 (rad/s), 正/负决定方向
