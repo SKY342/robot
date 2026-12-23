@@ -2,12 +2,12 @@
  * @file enc_link.h
  * @brief STM32F103C8T6 → ESP32-S3 编码器上报协议（纯 C 头文件，双端可复用）
  *
- * 定位: STM32 只负责读两路 AS5600 的 12 位绝对角度, 经 USART1 单向推给 ESP32。
+ * 定位: STM32 只负责读两路 AS5600 的 12 位绝对角度, 经 USART2 单向推给 ESP32。
  *       ESP32 端收到后替代原来的 I2C 直读, FOC 与标定参数不用改。
  *
- * 物理层: USART1 @ 115200 8N1
- *          STM32 PA9 (TX) ──→ ESP32 GPIO10 (RX)
- *          STM32 PA10(RX) ←── ESP32 GPIO11 (TX)   (预留, 目前不用)
+ * 物理层: USART2 @ 115200 8N1（2026-12-22 新板）
+ *          STM32 PA2 / USART2_TX ──→ ESP32 GPIO41 (RX)
+ *          STM32 PA3 / USART2_RX ←── ESP32 GPIO42 (TX)   (预留, 目前不用)
  *          GND ── GND  (务必共地)
  *
  * 帧格式 (固定 9 字节, 小端):

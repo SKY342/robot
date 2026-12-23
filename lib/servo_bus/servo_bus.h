@@ -11,18 +11,21 @@ extern "C" {
 
 /* ============================================================
  *  众灵 ZP 系列总线舵机 —— 协议层
- *  接线（以根目录 robot 项目 uart_config.h 为准，2026-12-20 合并）：
- *        ESP32 GPIO12 (TX) -> 驱动板 RXD
- *        ESP32 GPIO13 (RX) <- 驱动板 TXD
+ *  接线（引脚唯一权威：lib/uart_config/uart_config.h，2026-12-22 按新板更新）：
+ *        ESP32 GPIO11 (TX，经 R7 1k) -> SERVO_DATA
+ *        ESP32 GPIO12 (RX，直连，10k 上拉) <- SERVO_DATA
+ *        单线半双工：TX 发数据时 RX 会同时收到自身回显，收包前必须清回显
  *        GND 必须共地
  *  协议：ASCII，115200 8N1，指令以 '#' 开头 '!' 结尾
  *  手册：众灵舵机使用手册-250508.pdf  第五章 25~27 页
  * ============================================================ */
 
-#define SERVO_UART_PORT   2
-#define SERVO_TX_GPIO     12
-#define SERVO_RX_GPIO     13
-#define SERVO_BAUD        115200
+#include "uart_config.h"
+
+#define SERVO_UART_PORT   UART_SERVO_NUM
+#define SERVO_TX_GPIO     UART_SERVO_TX_GPIO
+#define SERVO_RX_GPIO     UART_SERVO_RX_GPIO
+#define SERVO_BAUD        UART_SERVO_BAUD
 
 #define SERVO_ID_BROADCAST 255      /* ID 255 = 广播，所有舵机都执行 */
 #define SERVO_T_MAX        9999     /* 手册：Time 最大 9999 */

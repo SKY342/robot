@@ -2,10 +2,11 @@
  * @file uart_config.h
  * @brief ESP32-S3 串口集中配置 —— 全工程所有串口分配的唯一权威来源
  *
- * 三路 UART 分工（互不冲突，可同时运行）:
- *   UART0  = 系统日志 console          TX=GPIO43 / RX=GPIO44
- *   UART1  = 与 STM32F103C8T6 通信     TX=GPIO11 / RX=GPIO10
- *   UART2  = 总线舵机                  TX=GPIO12 / RX=GPIO13
+ * 三路 UART 分工（互不冲突，可同时运行）
+ * 引脚依据：板1/板2 硬件联调交接文档 2026-12-22
+ *   UART0  = 系统日志 console          TX=GPIO43 / RX=GPIO44（USB 烧录/日志）
+ *   UART1  = 与 STM32F103C8T6 通信     TX=GPIO42 / RX=GPIO41（↔ STM32 USART2 PA3/PA2）
+ *   UART2  = 总线舵机（单线半双工）      TX=GPIO11（经 1k）/ RX=GPIO12（直连+10k 上拉）
  *
  * 使用约定:
  *   1. 任何库/源码需要串口号、引脚、波特率，只 include 本文件，不要再写死数字
@@ -38,14 +39,14 @@
 
 /* ==================== UART1: STM32 通信 ==================== */
 #define UART_STM32_NUM              UART_NUM_1
-#define UART_STM32_TX_GPIO          11      /* ESP32 TX -> STM32 PA10 */
-#define UART_STM32_RX_GPIO          10      /* ESP32 RX <- STM32 PA9  */
+#define UART_STM32_TX_GPIO          42      /* ESP32 TX -> STM32 USART2_RX(PA3)；JTAG 复用，初始化前 gpio_reset_pin */
+#define UART_STM32_RX_GPIO          41      /* ESP32 RX <- STM32 USART2_TX(PA2)；JTAG 复用，初始化前 gpio_reset_pin */
 #define UART_STM32_BAUD             115200  /* 必须与 STM32 端一致 */
 
 /* ==================== UART2: 总线舵机 ==================== */
 #define UART_SERVO_NUM              UART_NUM_2
-#define UART_SERVO_TX_GPIO          12
-#define UART_SERVO_RX_GPIO          13
+#define UART_SERVO_TX_GPIO          11      /* 经 R7=1k 汇入 SERVO_DATA；半双工时 RX 会收到自身回显 */
+#define UART_SERVO_RX_GPIO          12      /* 直连 SERVO_DATA（10k 上拉到 +3V3） */
 #define UART_SERVO_BAUD             115200  /* 按舵机型号可改（STS 常见 1M） */
 
 /* ==================== 可选: 透传调试桥的电脑口 ====================

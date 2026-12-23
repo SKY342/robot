@@ -2,14 +2,15 @@
  * @file 6050_middle.cpp
  * @brief MPU6050 软件 I2C 驱动（含 Kalman 姿态解算）实现
  *
- * 说明: 用 GPIO 位模拟 I2C（SDA=GPIO9，SCL=GPIO10，开漏+内部上拉），每半周期
+ * 说明: 用 GPIO 位模拟 I2C（SDA=GPIO8，SCL=GPIO9，板 2 上已有 2.2k 上拉），
+ *       INT=GPIO10（数据就绪中断，轮询模式暂不使用）；每半周期
  *       延时 5us 约 100kHz；器件地址 0x68，量程 ±2g / ±250°/s，DLPF=5（10Hz）。
  *       上电后采集 200 次陀螺仪零偏做校准，再由 FreeRTOS 任务以 ~100Hz
  *       读取 14 字节原始数据：roll/pitch 经 Kalman 滤波 + 5 点滑动平均，
  *       yaw 为陀螺仪 z 轴积分（会缓慢漂移，需外部修正）。
  *       pitch 的硬偏置 PITCH_BIAS_DEG 默认 0.0，安装倾角应在标定环节消除。
  *       对外只暴露 C 接口（mpu6050_init / get_data / get_gyro），不要与
- *       硬件 I2C 或其他占用 GPIO9/10 的驱动同时初始化。
+ *       硬件 I2C 或其他占用 GPIO8/9/10 的驱动同时初始化。
  */
 #include "6050_middle.h"
 #include <stdio.h>
@@ -23,8 +24,11 @@
 #include "esp_rom_sys.h"  // esp_rom_delay_ns / esp_rom_delay_us
 
 // ==================== 配置 ====================
-#define I2C_SDA_PIN   9
-#define I2C_SCL_PIN   10
+/* 2026-12-22 新板（板 2 U8 = GY-521）：SDA=GPIO8、SCL=GPIO9（板上 2.2k 上拉），
+ * INT=GPIO10（轮询模式暂不使用；启用中断时再配置为输入）。 */
+#define I2C_SDA_PIN   8
+#define I2C_SCL_PIN   9
+#define I2C_INT_PIN   10
 
 // [FIX-11] 俯仰角硬偏置（原代码里写死 +0.6°）。
 //   影响 1：让直立平衡点偏 -0.6°（机器人"歪着站"）。

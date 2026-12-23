@@ -4,7 +4,7 @@
  *
  * 用法（在 FOC 初始化后、每 1 ms 控制周期内）:
  *
- *      enc_uart_init(UART_NUM_1, 11, 10, 115200);   // TX=11, RX=10
+ *      enc_uart_init(UART_NUM_1, 42, 41, 115200);   // TX=42, RX=41（2026-12-22 新板）
  *      ...
  *      每周期: enc_uart_poll();                     // 收帧并解析
  *              enc_uart_get_raw(id, &raw);          // 取最新两路角度
@@ -31,8 +31,8 @@ extern "C" {
 /**
  * @brief 初始化 UART 并安装驱动
  * @param uart_num UART 外设编号 (ESP32-S3 推荐 UART_NUM_1)
- * @param tx_gpio  TX 引脚 (接 STM32 的 PA10, 当前可选)
- * @param rx_gpio  RX 引脚 (接 STM32 的 PA9, 必须)
+ * @param tx_gpio  TX 引脚 (接 STM32 的 USART2 PA3, 当前可选)
+ * @param rx_gpio  RX 引脚 (接 STM32 的 USART2 PA2, 必须)
  * @param baud     波特率, 必须与 STM32 一致 (默认 115200)
  * @return true 成功
  */

@@ -25,6 +25,7 @@
 #include "enc_link_uart.h"
 #endif
 #include "driver/ledc.h"
+#include "driver/gpio.h"
 #include "esp_timer.h"
 #include <math.h>
 #include <stdio.h>
@@ -495,7 +496,27 @@ static void foc_output(int id, float Uq_volts, float theta_e) {
 // 电机初始化
 // ================================================================
 
+/* 2026-12-22 新板：两片 MS8313 的 EN 分别接 GPIO7 / GPIO15，高电平使能。
+ * 先拉低再初始化 PWM（三相中点=50%），最后拉高，避免上电瞬间用未定义占空比使能。 */
+static void motor_enable_pins_init_low(void)
+{
+    gpio_config_t io = {};
+    io.pin_bit_mask = (1ULL << MOTOR_EN_GPIO_0) | (1ULL << MOTOR_EN_GPIO_1);
+    io.mode         = GPIO_MODE_OUTPUT;
+    io.pull_up_en   = GPIO_PULLUP_DISABLE;
+    io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io.intr_type    = GPIO_INTR_DISABLE;
+    if (gpio_config(&io) != ESP_OK) {
+        printf("FOC EN: gpio_config failed (GPIO%d/GPIO%d)\n", MOTOR_EN_GPIO_0, MOTOR_EN_GPIO_1);
+        return;
+    }
+    gpio_set_level((gpio_num_t)MOTOR_EN_GPIO_0, 0);
+    gpio_set_level((gpio_num_t)MOTOR_EN_GPIO_1, 0);
+}
+
 void motor_foc_init(void) {
+    motor_enable_pins_init_low();   /* 先禁用驱动，等 PWM 配好再使能 */
+
     for (int i = 0; i < MOTOR_MAX_NUM; i++) {
         motor_state_t* m = &g_motor[i];
         m->mode = MODE_TORQUE;
@@ -540,11 +561,17 @@ void motor_foc_init(void) {
             m->pin_c = MOTOR_PHASE_C_GPIO_1;
         }
 
-        // 初始化PWM
+        // 初始化PWM（默认三相 50%，即零电压矢量）
         motor_pwm_init(i, m->pin_a, m->pin_b, m->pin_c);
+        motor_set_duty(i, 0.0f, 0.0f, 0.0f);
     }
 
+    /* PWM 已在中点，最后同时使能两片驱动 */
+    gpio_set_level((gpio_num_t)MOTOR_EN_GPIO_0, 1);
+    gpio_set_level((gpio_num_t)MOTOR_EN_GPIO_1, 1);
+
     printf("=== FOC Motor Init Done (%d motors) ===\n", MOTOR_MAX_NUM);
+    printf("=== EN: GPIO%d/GPIO%d = HIGH (MS8313 enabled) ===\n", MOTOR_EN_GPIO_0, MOTOR_EN_GPIO_1);
     printf("=== Mode: SVPWM, VBUS=%.1fV, Closed-loop elec.angle ===\n", VBUS);
 }
 

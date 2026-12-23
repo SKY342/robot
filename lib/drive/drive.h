@@ -34,10 +34,11 @@ extern "C" {
 #define DRIVE_WHEEL_MAX_RADPS   15.0f   /* 单轮目标角速度上限（保护，rad/s） */
 #define DRIVE_ACCEL_RADPS2      30.0f   /* 目标斜坡 (rad/s^2)，防突加目标冲击 */
 
-/* 电机编号（0 = FOC 0 号/A 路编码器，1 = FOC 1 号/B 路编码器）
- * 默认按"左轮=0 号、右轮=1 号"接线；如果实际装反，把两个 ID 对调。 */
-#define DRIVE_LEFT_MOTOR_ID     0
-#define DRIVE_RIGHT_MOTOR_ID    1
+/* 电机编号（0 = FOC0，板1 H1；1 = FOC1，板1 H2）
+ * 2026-12-22 新板：FOC0 = 右侧通道、FOC1 = 左侧通道，所以左轮 = 1 号、右轮 = 0 号。
+ * 如果实车装反/转向相反，把两个 ID 对调或改下面的 SIGN。 */
+#define DRIVE_LEFT_MOTOR_ID     1
+#define DRIVE_RIGHT_MOTOR_ID    0
 
 /* 前进方向符号：+1 = 该轮前进对应编码器角度增大；反了改 -1 */
 #define DRIVE_LEFT_SIGN         (+1.0f)

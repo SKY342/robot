@@ -3,18 +3,21 @@
  * @brief FOC 集中配置：双电机/编码器引脚、电机参数与 PID 增益
  *
  * 说明: 纯宏定义，无函数与代码，供 esp_hw_link.c 等模块统一取值，改这里即可换引脚或调参数。
- *       引脚: 0 号电机 A/B/C = GPIO 4/5/6，编码器 SDA/SCL = GPIO 7/15；1 号电机 A/B/C = GPIO 16/17/18，
- *       编码器 SDA/SCL = GPIO 8/3；两片 AS5600 地址均为 0x36，靠各自的 I2C 总线区分。
+ *       引脚（2026-12-22 按板1/板2 联调交接文档）:
+ *         0 号电机（FOC0，右侧通道 / 板1 H1）: A/B/C = GPIO4/5/6，EN = GPIO7
+ *         1 号电机（FOC1，左侧通道 / 板1 H2）: A/B/C = GPIO16/17/18，EN = GPIO15
+ *         EN 为高电平使能（MS8313），motor_foc_init() 必须初始化为输出高。
+ *       ESP32 不再直连 AS5600：两路编码器由 STM32 采集，经 USART2 转发到 ESP32 UART1
+ *       （ESP32 RX=GPIO41 / TX=GPIO42，115200，必须共地）。
  *       参数: 母线 VBUS 12V，极对数 POLAR_PAIRS -7（2026-12-18 重标）, PWM 20kHz，启用 SVPWM 中点注入，编码器分辨率 4096。
  *       PID: 速度环 SPEED_KP/KI/KD = 0.8/0.5/0.001（输出限幅 4V），位置环 ANGLE_*（限幅 10V），
  *       均带积分分离带抗饱和；ELEC_ANGLE_OFFSET = 2.73070 rad 为电角度零位校准（2026-12-18 重标），改机械装配后须重标。
- *       ENC_SOURCE_UART = 1 时改用 STM32 经 UART 转发两路角度（GPIO10 收，115200，必须共地）。
  */
 
 #ifndef FOC_CONFIG_H_
 #define FOC_CONFIG_H_
 
-#include "uart_config.h"   /* 串口统一配置: STM32 通信口 = UART1/GPIO11/GPIO10 */
+#include "uart_config.h"   /* 串口统一配置: STM32 通信口 = UART1/GPIO42(TX)/GPIO41(RX) */
 
 // ======== 核心电机参数 ========
 #define VBUS                12.0f    // 母线电压 (V)
@@ -23,20 +26,24 @@
 #define CALI_TORQUE         1.0f
 
 // ======== 硬件引脚定义,这里增加到两个电机。 ========
-//0号电机及编码器
+// 0 号电机（FOC0，右侧通道 / 板1 H1）
 #define MOTOR_PHASE_A_GPIO_0    4  //in1
 #define MOTOR_PHASE_B_GPIO_0    5  //in2
 #define MOTOR_PHASE_C_GPIO_0    6  //in3
+#define MOTOR_EN_GPIO_0         7  //EN（高电平使能；2026-12-22 新板从旧编码器 SDA 改为 EN）
 
+/* ⚠ 2026-12-22 新板：ESP32 不再直连 AS5600，GPIO7/15 已改为 FOC0/FOC1 的 EN。
+ *   下面四个 I2C 引脚只为旧代码编译兼容保留，ENC_SOURCE_UART=0 在新板上不可用。 */
 #define ENCODER_I2C_SDA_GPIO_0  7
 #define ENCODER_I2C_SCL_GPIO_0  15
 
 #define AS5600_I2C_ADDR_0      0x36
 
-//1号电机及编码器
+// 1 号电机（FOC1，左侧通道 / 板1 H2）
 #define MOTOR_PHASE_A_GPIO_1    16
 #define MOTOR_PHASE_B_GPIO_1    17
 #define MOTOR_PHASE_C_GPIO_1    18
+#define MOTOR_EN_GPIO_1         15  //EN（高电平使能；2026-12-22 新板从旧编码器 SCL 改为 EN）
 #define ENCODER_I2C_SDA_GPIO_1  8
 #define ENCODER_I2C_SCL_GPIO_1  3
 #define AS5600_I2C_ADDR_1      0x36
@@ -105,19 +112,24 @@
 //   按 POLAR_PAIRS_1=-7 反算: OFFSET = π/2 - (-7)*0.1074 = 2.32260 rad
 #define ELEC_ANGLE_OFFSET_1 2.32260f
 
-// ======== 编码器数据来源 (2026-12-12 新增, 2026-12-15 默认切到 UART, 2026-12-16 切回 UART 测 STM32 读编码器) ========
-// 0 = ESP32 自己 I2C 直读 AS5600 (SDA=GPIO7 / SCL=GPIO15)
-// 1 = 从 STM32F103C8T6 经 UART 接收 (两路角度都由 STM32 采集转发, ESP32 不再碰 I2C 编码器)  ← 当前: 测试 STM32 读编码器
-//     接线: STM32 PA9(TX) -> ESP32 GPIO10(RX), 必须共地
-//     STM32 侧固件: stm32/src/main.cpp (编码器前端, 500 Hz / 9 字节帧 / 115200)
+// ======== 编码器数据来源 (2026-12-12 新增, 2026-12-15 默认切到 UART, 2026-12-22 新板固定 UART) ========
+// 0 = ESP32 自己 I2C 直读 AS5600 —— 2026-12-22 新板上不可用（编码器只接 STM32）
+// 1 = 从 STM32F103C8T6 经 UART 接收 (两路角度都由 STM32 采集转发, ESP32 不再碰 I2C 编码器)  ← 当前/唯一可用
+//     接线: STM32 USART2 PA2(TX) -> ESP32 GPIO41(RX)
+//           ESP32 GPIO42(TX) -> STM32 USART2 PA3(RX)（预留下行）
+//           115200 8N1，必须共地；STM32 500 Hz / 9 字节帧
+//     STM32 侧固件: stm32/src/main.cpp
 //     ⚠️ 切到 1 后如果 STM32 没在发帧, enc_read_raw() 恒返回 -1 -> 电机不转(不会失控), 属安全失败
-// ⚠️ 直读模式下 AS5600 的 SDA/SCL 必须接 ESP32 的 GPIO7/15, 不能和 STM32 的 PB6/PB7 并联(两个主设备会抢总线)
 #define ENC_SOURCE_UART     1
+
+#if !ENC_SOURCE_UART
+#error "2026-12-22 新板：ESP32 不再接 AS5600 I2C（GPIO7/15 已是 FOC EN），必须 ENC_SOURCE_UART=1"
+#endif
 
 // UART 模式参数 (仅 ENC_SOURCE_UART = 1 时生效)
 #define ENC_UART_NUM        UART_STM32_NUM
-#define ENC_UART_TX_GPIO    UART_STM32_TX_GPIO      // 接 STM32 PA10 (预留, 目前不用)
-#define ENC_UART_RX_GPIO    UART_STM32_RX_GPIO      // 接 STM32 PA9 (必须)
+#define ENC_UART_TX_GPIO    UART_STM32_TX_GPIO      // GPIO42 -> STM32 PA3（预留下行）
+#define ENC_UART_RX_GPIO    UART_STM32_RX_GPIO      // GPIO41 <- STM32 PA2（必须）
 #define ENC_UART_BAUD       UART_STM32_BAUD  // 必须与 STM32 端一致
 
 // UART 模式下: 超过这么久(ms)没有新帧, 才让速度估计缓慢衰减.

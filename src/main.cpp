@@ -144,7 +144,7 @@ extern "C" void app_main(void)
      *  下面 #if 里的初始化块和入口会**一起**切过去（不用再手改调用）。
      * ============================================================ */
     console_init();              /* 无缓冲 stdout + 按键任务（新页也要） */
-    servo_bus_init();            /* UART2: GPIO12 TX / GPIO13 RX, 115200（合并后按 robot 引脚） */
+    servo_bus_init();            /* UART2: GPIO11 TX（经1k）/ GPIO12 RX, 115200（2026-12-22 新板） */
 
 #if USE_OLD_DEBUG_UI   /* ======== 旧调试台(app_run)的初始化 ======== */
     servo_cal_init();            /* NVS：调试程序标定（水平/竖直角、上电角度） */

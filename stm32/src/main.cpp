@@ -7,7 +7,8 @@
  *     I2C1 (Wire)   PB6=SCL / PB7=SDA   → 编码器 A（0 号电机）
  *     I2C2 (Wire2)  PB10=SCL / PB11=SDA → 编码器 B（1 号电机）
  *
- * 上报: USART1 PA9(TX) @ 115200 8N1 → ESP32 GPIO10(RX)
+ * 上报: USART2 PA2(TX) @ 115200 8N1 → ESP32 GPIO41(RX)
+ *       ESP32 GPIO42(TX) → STM32 USART2 PA3(RX) 为预留下行通道
  *       帧格式固定 9 字节, 定义见 enc_link.h
  *       (ESP32 端对应文件 lib/enc_link_uart/enc_link_proto.h, 两边常量和 CRC 必须一致)
  *
@@ -15,9 +16,10 @@
  *       与 ESP32 原 FOC 代码一致, 因此更换数据来源后 ELEC_ANGLE_OFFSET 标定不用改。
  *       磁铁状态(STATUS 0x0B)每 10 帧读一次, 减少 I2C 占用。
  *
- * 调试: ENC_DEBUG_PRINT = 0 时完全不占用 USART2。
- *       改为 1 后从 USART2 PA2(TX) @115200 输出启动信息 + 每秒 1 行统计
- *       (fps / seq / errA / errB / rawA / rawB / MD 位)。
+ * 调试: ENC_DEBUG_PRINT = 0（默认）时完全不占用 USART2，USART2 专供 9 字节协议帧。
+ *       改为 1 后从 USART1 PA9(TX) @115200 输出启动信息 + 每秒 1 行统计
+ *       (fps / seq / errA / errB / rawA / rawB / MD 位)，需外接 USB-TTL 到 PA9/PA10。
+ *       ⚠️ 不要把调试打印放回 USART2：会与协议帧混在一起。
  *       ⚠️ 不要改成"每帧打印": 115200 下一行 40 字符 ≈ 3.5 ms > 2 ms 采样周期,
  *          会把 500 Hz 采样直接拖垮。所以这里刻意做成 1 Hz 低频统计。
  *
@@ -45,7 +47,7 @@
 #define ENC_SAMPLE_PERIOD_US (1000000u / ENC_SAMPLE_HZ)
 
 #define ENC_STATUS_EVERY_N  10u     /* 每 10 帧(20 ms)刷新一次磁铁状态 */
-#define ENC_DEBUG_PRINT     1       /* 1 = 从 Serial2(PA2) 输出调试信息, 需 platformio.ini 的 ENABLE_HWSERIAL2 */
+#define ENC_DEBUG_PRINT     0       /* 0 = 关闭调试(USART2 只发协议帧); 1 = 从 Serial1(USART1 PA9) 输出, 需外接 USB-TTL */
 #define ENC_DEBUG_PERIOD_MS 1000u   /* 调试统计行周期 (仅 ENC_DEBUG_PRINT=1 时有效) */
 
 /* ================= 测试模式 (2026-12-16) =================
@@ -253,13 +255,13 @@ static void enc_poll_once(void)
     if (g_warn_b) { flags |= ENC_LINK_FLAG_B_WARN; }
 #endif /* ENC_TEST_FRAME */
 
-    /* ---- 组帧 + 发送(USART1 带 TX 环形缓冲, 9 字节不会阻塞采样) ---- */
+    /* ---- 组帧 + 发送(USART2 = 协议口, 带 TX 环形缓冲, 9 字节不会阻塞采样) ---- */
     uint8_t frame[ENC_LINK_FRAME_LEN];
     EncLink_Pack(frame, g_seq, flags, raw_a, raw_b);
     g_seq++;
     g_frame_cnt++;
 
-    Serial1.write(frame, ENC_LINK_FRAME_LEN);
+    Serial2.write(frame, ENC_LINK_FRAME_LEN);
 }
 
 #if ENC_DEBUG_PRINT
@@ -278,25 +280,25 @@ static void enc_debug_stats(void)
     }
     last_ms = now_ms;
 
-    Serial2.print("fps=");
-    Serial2.print((unsigned long)(g_frame_cnt - last_fcnt));
-    Serial2.print(" seq=");
-    Serial2.print((unsigned int)last_seq);
-    Serial2.print(" errA=");
-    Serial2.print((unsigned long)g_err_a);
-    Serial2.print(" errB=");
-    Serial2.print((unsigned long)g_err_b);
-    Serial2.print(" rawA=");
-    Serial2.print((unsigned int)g_last_raw_a);
-    Serial2.print(" rawB=");
-    Serial2.print((unsigned int)g_last_raw_b);
-    Serial2.print(" MD=");
-    Serial2.print((int)g_md_a);
-    Serial2.print((int)g_md_b);
-    Serial2.print(" rec=");
-    Serial2.print((unsigned long)g_recover_cnt);
-    Serial2.print(" recB=");
-    Serial2.println((unsigned long)g_recover_b);
+    Serial1.print("fps=");
+    Serial1.print((unsigned long)(g_frame_cnt - last_fcnt));
+    Serial1.print(" seq=");
+    Serial1.print((unsigned int)last_seq);
+    Serial1.print(" errA=");
+    Serial1.print((unsigned long)g_err_a);
+    Serial1.print(" errB=");
+    Serial1.print((unsigned long)g_err_b);
+    Serial1.print(" rawA=");
+    Serial1.print((unsigned int)g_last_raw_a);
+    Serial1.print(" rawB=");
+    Serial1.print((unsigned int)g_last_raw_b);
+    Serial1.print(" MD=");
+    Serial1.print((int)g_md_a);
+    Serial1.print((int)g_md_b);
+    Serial1.print(" rec=");
+    Serial1.print((unsigned long)g_recover_cnt);
+    Serial1.print(" recB=");
+    Serial1.println((unsigned long)g_recover_b);
 
     last_fcnt = g_frame_cnt;
     last_seq  = (uint8_t)(g_seq - 1u);
@@ -324,19 +326,19 @@ static void enc_bus_begin(void)
 
 void setup(void)
 {
-    /* 协议口: USART1 PA9 = TX (BluePill 的 SERIAL_UART_INSTANCE=1, Serial/Serial1 是同一个口) */
-    Serial1.begin(115200);
+    /* 协议口: USART2 PA2=TX / PA3=RX (2026-12-22 新板) @115200 8N1 → ESP32 GPIO41 */
+    Serial2.begin(115200);
 
 #if ENC_DEBUG_PRINT
-    Serial2.begin(115200);   /* 调试口: USART2 PA2 = TX / PA3 = RX */
-    Serial2.println();
-    Serial2.println("STM32 encoder front-end boot");
-    Serial2.println("[USART1] PA9(TX) -> ESP32 GPIO10(RX), 9-byte frame @ 500 Hz");
-    Serial2.println("[USART2] PA2(TX) -> PC serial monitor (debug)");
+    Serial1.begin(115200);   /* 调试口: USART1 PA9 = TX（需外接 USB-TTL 到 PA9/PA10） */
+    Serial1.println();
+    Serial1.println("STM32 encoder front-end boot");
+    Serial1.println("[USART2] PA2(TX) -> ESP32 GPIO41(RX), 9-byte frame @ 500 Hz");
+    Serial1.println("[USART1] PA9(TX) -> PC serial monitor (debug)");
 #if ENC_TEST_FRAME
-    Serial2.println("*** TEST FRAME mode: 不读 I2C, 固定发 A=2048 B=1234 flags=0x03 ***");
+    Serial1.println("*** TEST FRAME mode: 不读 I2C, 固定发 A=2048 B=1234 flags=0x03 ***");
 #else
-    Serial2.println("NORMAL mode: reading AS5600 over I2C");
+    Serial1.println("NORMAL mode: reading AS5600 over I2C");
 #endif
 #endif
 
@@ -346,7 +348,7 @@ void setup(void)
     g_last_us = micros();
 
 #if ENC_DEBUG_PRINT && !ENC_TEST_FRAME
-    Serial2.println("I2C1 PB6/PB7 (enc A) + I2C2 PB10/PB11 (enc B) ready");
+    Serial1.println("I2C1 PB6/PB7 (enc A) + I2C2 PB10/PB11 (enc B) ready");
 #endif
 }
 

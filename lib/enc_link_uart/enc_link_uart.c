@@ -13,6 +13,7 @@
 #include "enc_link_uart.h"
 
 #include "driver/uart.h"
+#include "driver/gpio.h"
 #include "esp_timer.h"
 
 #include <stdio.h>
@@ -110,6 +111,11 @@ bool enc_uart_init(int uart_num, int tx_gpio, int rx_gpio, int baud)
         printf("ENC UART: param_config failed\n");
         return false;
     }
+
+    /* 2026-12-22 新板: GPIO41/42 默认复用 JTAG(MTDI/MTMS)，必须先复位成普通 GPIO，
+     * 否则 uart_set_pin 会失败或引脚不生效。 */
+    gpio_reset_pin((gpio_num_t)tx_gpio);
+    gpio_reset_pin((gpio_num_t)rx_gpio);
 
     if (uart_set_pin((uart_port_t)uart_num, tx_gpio, rx_gpio,
                      UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {

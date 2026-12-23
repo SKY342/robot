@@ -5,9 +5,9 @@
  * ⚠️ 帧格式常量与 CRC 实现必须与 `stm32/src/enc_link.h` 保持一致（双端共用协议）。
  *    ESP32 只需收帧, 所以这里没有 EncLink_Pack(); 改帧格式时两处同步改, 否则解析错位。
  *
- * 物理层: USART1 @ 115200 8N1
- *          STM32 PA9 (TX) ──→ ESP32 GPIO10 (RX)
- *          STM32 PA10(RX) ←── ESP32 GPIO11 (TX)   (预留, 目前不用)
+ * 物理层: USART2 @ 115200 8N1（2026-12-22 新板）
+ *          STM32 PA2 / USART2_TX ──→ ESP32 GPIO41 (RX)
+ *          STM32 PA3 / USART2_RX ←── ESP32 GPIO42 (TX)   (预留, 目前不用)
  *          GND ── GND  (务必共地)
  *
  * 帧格式 (固定 9 字节, 小端):

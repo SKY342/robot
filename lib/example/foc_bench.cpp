@@ -198,7 +198,7 @@ void foc_bench_run(void)
     ESP_LOGI(TAG, " 电机1: 相线 %d/%d/%d  编码器B  PP=%d  OFFSET=%.4f rad",
              MOTOR_PHASE_A_GPIO_1, MOTOR_PHASE_B_GPIO_1, MOTOR_PHASE_C_GPIO_1,
              POLAR_PAIRS_1, (double)ELEC_ANGLE_OFFSET_1);
-    ESP_LOGI(TAG, " 编码器: STM32 经 UART1 (RX=GPIO10, 115200), ENC_SOURCE_UART=%d, FOC_DEBUG_PRINT=%d",
+    ESP_LOGI(TAG, " 编码器: STM32 经 UART1 (RX=GPIO41/TX=GPIO42, 115200), ENC_SOURCE_UART=%d, FOC_DEBUG_PRINT=%d",
              ENC_SOURCE_UART, FOC_DEBUG_PRINT);
     ESP_LOGI(TAG, " 测试: motor_torque(%.2f × 两台 × %dms) -> motor_speed(%.2f rad/s × 两台 × %dms)",
              (double)TORQUE_TEST_VALUE, TORQUE_TEST_MS, (double)SPEED_TEST_VALUE, SPEED_TEST_MS);
