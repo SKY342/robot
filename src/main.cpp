@@ -31,6 +31,17 @@
 #include "jump_lab.h"
 
 /* ============================================================
+ *  ★ 2026-12-26：入口切换（本次新增）
+ *    1 = 旧舵机调试台（app_run）—— 原样保留
+ *    2 = 2804 FOC 双电机台架测试（lib/example/foc_bench.cpp 的 foc_bench_run）
+ *        编码器自检 → motor_torque 0.10 ×1.5s → motor_speed 2.0rad/s ×8s → 停输出
+ * ============================================================ */
+#define APP_ROLE   2
+
+/* 定义在 lib/example/foc_bench.cpp（同为 C++，不加 extern "C"） */
+void foc_bench_run(void);
+
+/* ============================================================
  *  ★ 一键切换：上电跑哪一页
  *
  *    0 = 跳跃实验台（单舵机台架，当前在用）
@@ -133,6 +144,12 @@ static void cmd_watchdog_task(void *arg)
 /* ⚠ 必须是 extern "C"：ESP-IDF 的启动代码（app_startup.c，C 语言）按 C 符号 `app_main` 调用。
  *    本文件是 .cpp，不加 extern "C" 会被 C++ 改名成 _Z8app_mainv → 链接时报
  *    "undefined reference to app_main"。 */
+#if APP_ROLE == 2
+extern "C" void app_main(void)
+{
+    foc_bench_run();
+}
+#else
 extern "C" void app_main(void)
 {
     /* ============================================================
@@ -181,3 +198,4 @@ extern "C" void app_main(void)
     jump_lab_run();              /* 跳跃实验台主循环，永不返回 */
 #endif
 }
+#endif
