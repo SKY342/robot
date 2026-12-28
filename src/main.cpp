@@ -37,7 +37,7 @@
  *    2 = 2804 FOC 双电机台架测试（lib/example/foc_bench.cpp 的 foc_bench_run）
  *        编码器自检 → motor_torque 0.10 ×1.5s → motor_speed 2.0rad/s ×8s → 停输出
  * ============================================================ */
-#define APP_ROLE   2
+#define APP_ROLE   1
 
 /* 定义在 lib/example/foc_bench.cpp（同为 C++，不加 extern "C"） */
 void foc_bench_run(void);
