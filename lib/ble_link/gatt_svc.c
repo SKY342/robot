@@ -23,6 +23,11 @@ static uint16_t current_conn_handle = GATT_CONN_NONE;
 static const ble_uuid16_t message_service_uuid = BLE_UUID16_INIT(0xFFE0);
 static const ble_uuid16_t rx_char_uuid         = BLE_UUID16_INIT(0xFFE1);
 static const ble_uuid16_t tx_char_uuid         = BLE_UUID16_INIT(0xFFE2);
+/* ★ 2026-12-28：串口镜像特征 FFE3（Notify）
+ *   按 App 侧约定《ESP32端接口约定-串口镜像FFE3-20261228.md》 */
+static const ble_uuid16_t console_char_uuid = BLE_UUID16_INIT(0xFFE3);
+static uint16_t console_char_handle = 0;
+static bool     console_subscribed = false;
 
 static int message_service_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                      struct ble_gatt_access_ctxt *ctxt, void *arg);
@@ -49,6 +54,13 @@ static const struct ble_gatt_svc_def gatt_svcs[] = {
                 .access_cb = message_service_access_cb,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
                 .val_handle = &tx_char_handle,
+            },
+            /* ---- ★ 2026-12-28：FFE3 = 串口输出镜像（Notify） ---- */
+            {
+                .uuid = &console_char_uuid.u,
+                .access_cb = message_service_access_cb,
+                .flags = BLE_GATT_CHR_F_NOTIFY,
+                .val_handle = &console_char_handle,
             },
             { 0 },
         },
@@ -152,7 +164,7 @@ void ble_cmd_init(void)
         return;
     }
 
-    ESP_LOGI(BLE_TAG, "GATT 就绪：服务 FFE0 / 写入 FFE1 / 通知 FFE2");
+    ESP_LOGI(BLE_TAG, "GATT 就绪：FFE0 服务 / FFE1+FFE2 指令协议 / FFE3 串口镜像(Notify)");
 }
 
 bool ble_cmd_available(void)
@@ -200,19 +212,50 @@ bool gatt_svc_is_connected(void)
     return current_conn_handle != GATT_CONN_NONE;
 }
 
+/* ---------------- ★ 2026-12-28：串口镜像（FFE3 Notify）辅助 ---------------- */
+
+bool gatt_svc_console_ready(void)
+{
+    return current_conn_handle != GATT_CONN_NONE && console_subscribed && console_char_handle != 0;
+}
+
+int gatt_svc_console_send(const char *data, int len)
+{
+    if (!gatt_svc_console_ready()) return -1;
+    if (data == NULL || len <= 0) return 0;
+    return send_notification(current_conn_handle, console_char_handle,
+                             (uint8_t *)data, (uint16_t)len);
+}
+
+uint16_t gatt_svc_mtu(void)
+{
+    if (current_conn_handle == GATT_CONN_NONE) return BLE_ATT_MTU_DFLT;
+    return ble_att_mtu(current_conn_handle);
+}
+
 void gatt_svc_gap_event_handler(struct ble_gap_event *event)
 {
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         current_conn_handle = event->connect.conn_handle;
+        console_subscribed = false;      /* 新连接：等重新订阅 FFE3 */
         break;
 
     case BLE_GAP_EVENT_DISCONNECT:
         current_conn_handle = GATT_CONN_NONE;
+        console_subscribed = false;      /* 断连清订阅状态（重连要重新订阅） */
         rx_index = 0;
         memset(rx_buffer, 0, RX_BUFFER_SIZE);
         /* ★ v2 (C4/整改 #3)：通知 ble_cmd 断连（清速度/模式/跳跃busy） */
         ble_link_notify_disconnect();
+        break;
+
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        /* ★ 2026-12-28：跟踪 FFE3 的 CCCD 订阅状态（gap.c 转发过来） */
+        if (event->subscribe.attr_handle == console_char_handle) {
+            console_subscribed = event->subscribe.cur_notify;
+            ESP_LOGI(BLE_TAG, "FFE3 串口镜像订阅: %d", (int)console_subscribed);
+        }
         break;
 
     default:

@@ -239,6 +239,31 @@ static void do_L(const char *arg)
     if (s_worker) xTaskNotifyGive(s_worker);
 }
 
+/* ★ 2026-12-28：T <text> 的转义解码（\r \n \t \\） */
+static void inject_escaped(const char *s)
+{
+    char buf[160];
+    int n = 0;
+
+    for (; *s && n < (int)sizeof(buf) - 1; s++) {
+        if (*s == '\\' && s[1]) {
+            s++;
+            if (*s == 'r') buf[n++] = '\r';
+            else if (*s == 'n') buf[n++] = '\n';
+            else if (*s == 't') buf[n++] = '\t';
+            else if (*s == '\\') buf[n++] = '\\';
+            else {
+                if (n < (int)sizeof(buf) - 2) buf[n++] = '\\';
+                buf[n++] = *s;
+            }
+        } else {
+            buf[n++] = *s;
+        }
+    }
+    buf[n] = '\0';
+    console_inject(buf);
+}
+
 /* ---------------- 分发 ---------------- */
 
 void ble_cmd_handle_line(const char *line)
@@ -269,8 +294,11 @@ void ble_cmd_handle_line(const char *line)
         break;
     }
     case 'T': {
-        /* 终端调试：把后面整段转给 console 菜单 */
-        console_inject(arg);
+        /* 终端调试：把后面整段转给 console 菜单
+         * ★ 2026-12-28：加转义（App 侧约定《ESP32端接口约定-串口镜像FFE3-20261228.md》）
+         *   \r \n \t \\ 解成真字符；其它 \x 原样保留。
+         *   例：T 120\r → 注入 "120" + 回车 = 串口里打完 120 按回车 */
+        inject_escaped(arg);
         break;
     }
     case '?': {

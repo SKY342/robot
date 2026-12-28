@@ -26,6 +26,17 @@ bool gatt_svc_is_connected(void);
 
 void gatt_svc_gap_event_handler(struct ble_gap_event *event);
 
+/* ★ 2026-12-28：串口镜像 FFE3（Notify）
+ * 已连接 且 FFE3 的 CCCD 已订阅 → 才能往 FFE3 通知 */
+bool gatt_svc_console_ready(void);
+
+/* 往 FFE3 发一条通知（原样字节，不加换行）。
+ * 返回 0 = 成功交给 NimBLE；非 0 = 失败。len 须 <= gatt_svc_mtu()-3。 */
+int  gatt_svc_console_send(const char *data, int len);
+
+/* 当前连接协商到的 ATT MTU（未连返回 23） */
+uint16_t gatt_svc_mtu(void);
+
 #ifdef __cplusplus
 }
 #endif

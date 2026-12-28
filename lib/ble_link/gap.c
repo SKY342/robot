@@ -43,6 +43,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_SUBSCRIBE:
         ESP_LOGI(BLE_TAG, "订阅事件, attr_handle: %d", event->subscribe.attr_handle);
+        gatt_svc_gap_event_handler(event);   /* ★ 2026-12-28：跟踪 FFE3 订阅状态 */
         break;
 
     case BLE_GAP_EVENT_MTU:

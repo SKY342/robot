@@ -25,6 +25,7 @@
 #include "servo_core.h"
 #include "leg_cal.h"
 #include "ble_link.h"
+#include "ble_serial.h"
 #include "ble_cmd.h"
 #include "leg_motion.h"
 #include "app_menu.h"
@@ -144,23 +145,17 @@ static void cmd_watchdog_task(void *arg)
 /* ⚠ 必须是 extern "C"：ESP-IDF 的启动代码（app_startup.c，C 语言）按 C 符号 `app_main` 调用。
  *    本文件是 .cpp，不加 extern "C" 会被 C++ 改名成 _Z8app_mainv → 链接时报
  *    "undefined reference to app_main"。 */
+extern "C" void app_main(void)
+{
+    /* ---------- 2026-12-28 公共初始化：蓝牙常开 + 蓝牙串口 ---------- */
+    console_init();              /* stdout 无缓冲 + 按键任务（console_inject 依赖它） */
+    ble_link_init();             /* NimBLE：WheelFoot_Servo，服务 FFE0 */
+    ble_serial_init();           /* ★ FFE3/FFE4 蓝牙串口透传 + stdout 镜像 */
+
 #if APP_ROLE == 2
-extern "C" void app_main(void)
-{
+    /* ===== FOC 双电机台架入口：上电自动开跑 ===== */
     foc_bench_run();
-}
 #else
-extern "C" void app_main(void)
-{
-    /* ============================================================
-     *  ★ 2026-12-02：上电只跑「跳跃实验台」（单舵机台架）
-     *
-     *  为了减少前期加载，下面这些**旧调试台**的初始化全部注释掉了：
-     *  上电自检、四只归位、运动层初始化、蓝牙初始化和看门狗任务。
-     *  代码一行没删 —— 切回旧调试台只需要把 USE_OLD_DEBUG_UI 改成 1，
-     *  下面 #if 里的初始化块和入口会**一起**切过去（不用再手改调用）。
-     * ============================================================ */
-    console_init();              /* 无缓冲 stdout + 按键任务（新页也要） */
     servo_bus_init();            /* UART2: GPIO11 TX（经1k）/ GPIO12 RX, 115200（2026-12-22 新板） */
 
 #if USE_OLD_DEBUG_UI   /* ======== 旧调试台(app_run)的初始化 ======== */
@@ -179,8 +174,8 @@ extern "C" void app_main(void)
         printf("[运动层] 警告：有舵机读不回位置，腿高/回零会失败\n");
     }
 
-    ble_link_init();
-    ble_link_set_rx_callback(on_ble_data);   /* 手机发来的整行 -> ble_cmd */
+    /* ★ 2026-12-28：ble_link_init() 已挪到公共初始化（蓝牙常开） */
+    ble_link_set_rx_callback(on_ble_data);   /* FFE1 手机发来的整行 -> ble_cmd 指令协议 */
     /* ★ v2: 断连回调（之前 ble_cmd_on_disconnect 从未被调用）+ 阻塞动作 worker */
     ble_link_set_disconnect_callback(ble_cmd_on_disconnect);
     ble_cmd_worker_start();
@@ -197,5 +192,5 @@ extern "C" void app_main(void)
 #else
     jump_lab_run();              /* 跳跃实验台主循环，永不返回 */
 #endif
+#endif  /* APP_ROLE != 2 */
 }
-#endif

@@ -6,6 +6,32 @@
 
 static ble_link_rx_fn s_rx_fn = NULL;
 static ble_link_disc_fn s_disc_fn = NULL;
+/* ★ 2026-12-28：串口镜像 FFE3（Notify） */
+bool ble_link_console_ready(void)
+{
+    return gatt_svc_console_ready();
+}
+
+int ble_link_console_send(const char *data, int len)
+{
+    if (!data || len <= 0) return 0;
+    if (!gatt_svc_console_ready()) return 0;
+
+    int mtu = (int)gatt_svc_mtu();
+    int chunk = mtu - 3;            /* 通知最多 ATT_MTU-3 */
+    if (chunk < 20) chunk = 20;
+    if (chunk > 240) chunk = 240;
+    if (chunk > len) chunk = len;
+
+    int sent = 0;
+    while (sent < len) {
+        int n = len - sent;
+        if (n > chunk) n = chunk;
+        if (gatt_svc_console_send(data + sent, n) != 0) break;
+        sent += n;
+    }
+    return sent;
+}
 
 void ble_link_set_disconnect_callback(ble_link_disc_fn fn)
 {

@@ -43,6 +43,15 @@ typedef void (*ble_link_disc_fn)(void);
 void ble_link_set_disconnect_callback(ble_link_disc_fn fn);
 void ble_link_notify_disconnect(void);
 
+/* ★ 2026-12-28：串口镜像 FFE3（Notify，按 App 侧约定）
+ *   ESP32 串口输出 → 由 ble_serial 模块 → FFE3 通知（原样字节，不加 \n）
+ *   手机 → 串口输入：走 FFE1 的 T <text>（带转义）
+ *
+ *   ble_link_console_send(): 原样字节、不追加换行，内部按 ATT MTU 自动分片。
+ *   返回成功提交的字节数；未连接/未订阅 FFE3 → 返回 0。 */
+bool ble_link_console_ready(void);
+int  ble_link_console_send(const char *data, int len);
+
 #ifdef __cplusplus
 }
 #endif
