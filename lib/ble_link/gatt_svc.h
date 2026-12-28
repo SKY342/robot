@@ -37,6 +37,11 @@ int  gatt_svc_console_send(const char *data, int len);
 /* 当前连接协商到的 ATT MTU（未连返回 23） */
 uint16_t gatt_svc_mtu(void);
 
+/* ★ 2026-12-28 v2.3《双端约定-蓝牙串口桥》：FFE4 = 串口输入（App→ESP32，原始字节）
+ *  回调收到原始字节（不解析、不改写）→ 通常逐字节 console_inject_byte。 */
+typedef void (*gatt_svc_console_in_cb_t)(const char *data, int len);
+void gatt_svc_console_set_input_cb(gatt_svc_console_in_cb_t cb);
+
 #ifdef __cplusplus
 }
 #endif

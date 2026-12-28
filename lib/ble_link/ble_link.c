@@ -129,3 +129,8 @@ int ble_link_send(const char *msg)
     if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
     return ble_send_response(buf, n);
 }
+
+void ble_link_console_set_input_callback(ble_link_console_in_fn fn)
+{
+    gatt_svc_console_set_input_cb(fn);
+}

@@ -52,6 +52,11 @@ void ble_link_notify_disconnect(void);
 bool ble_link_console_ready(void);
 int  ble_link_console_send(const char *data, int len);
 
+/* ★ 2026-12-28 v2.3：FFE4 = 串口输入（App→ESP32 原始字节）
+ *   注册后：FFE4 收到的每个字节 → 回调（ble_serial 里就是逐字节 console_inject_byte） */
+typedef void (*ble_link_console_in_fn)(const char *data, int len);
+void ble_link_console_set_input_callback(ble_link_console_in_fn fn);
+
 #ifdef __cplusplus
 }
 #endif

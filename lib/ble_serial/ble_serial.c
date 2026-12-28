@@ -4,8 +4,8 @@
  *  - 输出方向：把 stdout 从 /dev/console 改为本文件注册的 VFS /bletee/out。
  *    tee_write() 先把每个字节原样写回 /dev/console（UART 不受影响），
  *    再放进环形缓冲；out_task 按 ATT MTU 分片，从 FFE4 通知发出去。
- *  - 输入方向不在这里：按 App 侧约定走 FFE1 的 T <text> 指令
- *    （ble_cmd.c 里已支持 \r \n \t \\ 转义）→ console_inject。
+ *  - 输入方向（v2.3 双端约定）：FFE4 写来的原始字节 → console_inject_byte
+ *    （同一条 s_keys 队列，和串口敲键同权）。老的 FFE1 T <text> 仍保留作回退。
  *
  *  ⚠ 只在 ble_link_is_connected() 时攒输出；断开自动清空，
  *    避免重连后先收到一堆旧日志。
@@ -163,10 +163,23 @@ static void out_task(void *arg)
     }
 }
 
+/* ---------------- ★ 2026-12-28 v2.3：FFE4 串口输入 ---------------- */
+
+static void on_console_input(const char *data, int len)
+{
+    if (!data || len <= 0) return;
+    for (int i = 0; i < len; i++) {
+        (void)console_inject_byte(data[i]);   /* 和串口敲键同一条队列 */
+    }
+}
+
 /* ---------------- init ---------------- */
 
 void ble_serial_init(void)
 {
+    /* 0) 输入：FFE4 原始字节 → console 按键队列（v2.3 双端约定） */
+    ble_link_console_set_input_callback(on_console_input);
+
     /* 1) 输出：发送任务（FFE3 Notify 镜像） */
     if (s_out_task == NULL) {
         xTaskCreate(out_task, "bleser", 3072, NULL, 3, &s_out_task);
@@ -199,5 +212,5 @@ void ble_serial_init(void)
     }
     setvbuf(stdout, NULL, _IONBF, 0);   /* freopen 后重新设成无缓冲 */
 
-    printf("\n[ble_serial] 串口镜像就绪：FFE3 通知=console 输出镜像；串口输入走 FFE1 的 T <text>\n");
+    printf("\n[ble_serial] 串口桥就绪：FFE3 通知=串口输出镜像；FFE4 写=串口输入（T <text> 为老固件回退）\n");
 }

@@ -29,6 +29,11 @@ static const ble_uuid16_t console_char_uuid = BLE_UUID16_INIT(0xFFE3);
 static uint16_t console_char_handle = 0;
 static bool     console_subscribed = false;
 
+/* ★ 2026-12-28 v2.3：FFE4 = 串口输入（App→ESP32 写原始字节） */
+static const ble_uuid16_t console_in_uuid = BLE_UUID16_INIT(0xFFE4);
+static uint16_t console_in_handle = 0;
+static gatt_svc_console_in_cb_t console_in_cb = NULL;
+
 static int message_service_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                      struct ble_gatt_access_ctxt *ctxt, void *arg);
 static int send_notification(uint16_t conn_handle, uint16_t char_handle,
@@ -61,6 +66,13 @@ static const struct ble_gatt_svc_def gatt_svcs[] = {
                 .access_cb = message_service_access_cb,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
                 .val_handle = &console_char_handle,
+            },
+            /* ---- ★ 2026-12-28 v2.3：FFE4 = 串口输入（Write, 原始字节） ---- */
+            {
+                .uuid = &console_in_uuid.u,
+                .access_cb = message_service_access_cb,
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+                .val_handle = &console_in_handle,
             },
             { 0 },
         },
@@ -110,6 +122,22 @@ static int message_service_access_cb(uint16_t conn_handle, uint16_t attr_handle,
              *   之前所有非 V/H 的写都会追加一条 "OK" 通知 —— App 解析时会多出一条
              *   反复困扰的未知类型，而且它跟 A/E 应答重复。
              *   现在只回协议里定义的 S / A / E / M 四种。 */
+            free(data);
+        }
+        else if (attr_handle == console_in_handle) {
+            /* ★ 2026-12-28 v2.3：FFE4 串口输入，原始字节
+             *   不解析、不改写、不加换行 → 直接回调（逐字节 console_inject_byte） */
+            struct os_mbuf *om = ctxt->om;
+            if (om == NULL || om->om_len == 0) {
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+            uint16_t data_len = om->om_len;
+            char *data = malloc((size_t)data_len + 1);
+            if (data == NULL) return BLE_ATT_ERR_INSUFFICIENT_RES;
+            rc = os_mbuf_copydata(om, 0, data_len, (uint8_t *)data);
+            if (rc != 0) { free(data); return BLE_ATT_ERR_UNLIKELY; }
+            data[data_len] = '\0';
+            if (console_in_cb) console_in_cb(data, (int)data_len);
             free(data);
         }
         break;
@@ -261,4 +289,9 @@ void gatt_svc_gap_event_handler(struct ble_gap_event *event)
     default:
         break;
     }
+}
+
+void gatt_svc_console_set_input_cb(gatt_svc_console_in_cb_t cb)
+{
+    console_in_cb = cb;
 }
