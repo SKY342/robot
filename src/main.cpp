@@ -86,7 +86,6 @@ static void on_ble_data(const char *data, int len)
         if (c == '\r' || c == '\n') {
             if (s_line_len > 0) {
                 s_line_buf[s_line_len] = 0;
-                printf("[BLE<-] %s\n", s_line_buf);
                 ble_cmd_handle_line(s_line_buf);
                 s_line_len = 0;
             }
