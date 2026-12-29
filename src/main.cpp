@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_log.h"
 
 #include "console_io.h"
 #include "servo_bus.h"
@@ -149,6 +150,10 @@ extern "C" void app_main(void)
 {
     /* ---------- 2026-12-28 公共初始化：蓝牙常开 + 蓝牙串口 ---------- */
     console_init();
+    /* ★ 2026-12-29：NimBLE 的 INFO 日志（"GATT procedure initiated: notify; att_handle=..."）
+     * 每条 FFE3 通知都打一条 → 走 stdout → 被串口镜像 FFE3 再发出去 → 又触发通知 → 自激死循环刷屏。
+     * 把 NimBLE 的日志级别降到 WARN，INFO 全部静音。 */
+    esp_log_level_set("NimBLE", ESP_LOG_WARN);
     printf("\n[boot] reset reason=%d (1=poweron 3=sw 4=panic 5=intwdt 6=taskwdt 7=wdt 9=brownout 10=sdio 11=usb)\n",
            (int)esp_reset_reason());              /* stdout 无缓冲 + 按键任务（console_inject 依赖它） */
     ble_link_init();             /* NimBLE：WheelFoot_Servo，服务 FFE0 */
