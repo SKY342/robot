@@ -65,6 +65,9 @@ float leg_height_from_w(leg_pt_t w);
  * 用线段最小距离 vs 半径之和判定（保守，取两端半径的较大值）。
  * 返回 true = 安全；false = 会撞。
  * out_min_mm 回传最小间隙（正数=安全裕量，负数=侵入深度）。 */
+/* ★ 2026-12-29：按用户要求「不做任何限位」→ 碰撞不再拒绝（恒返回 true）。
+ *   间隙仍会算并回传 out_min_mm；置 1 恢复旧行为（best >= 0 才 true）。 */
+#define LEG_IK_COLLISION_REJECT 0
 bool leg_no_collision(float ang_a, float ang_b, float *out_min_mm);
 
 #ifdef __cplusplus

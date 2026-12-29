@@ -94,6 +94,13 @@ static int bus_send(const char *cmd)
     return (w == (int)n) ? w : -1;
 }
 
+/* ★ 2026-12-29：逐只下发之间的短间隔（忙等，不依赖 10ms tick）。 */
+static void bus_gap_ms(uint32_t ms)
+{
+    int64_t until = esp_timer_get_time() + (int64_t)ms * 1000;
+    while (esp_timer_get_time() < until) { }
+}
+
 /* 收一帧。
  * 结束条件有两个：'!'，或者回车/换行。
  * 为什么要加换行：手册写 PULK/PULR 回 "#OK!"，但实测这批舵机不回；
@@ -458,24 +465,20 @@ servo_err_t servo_move_sync(const uint8_t *ids, const uint16_t *pwm,
     if (!ids || !pwm || n == 0 || n > 8) return SERVO_ERR_ARG;
     if (t_ms > SERVO_T_MAX) t_ms = SERVO_T_MAX;
 
-    char cmd[192];
-    int off = snprintf(cmd, sizeof(cmd), "{G0000");
+    /* ★ 2026-12-29：不用 {G0000...} 花括号拼接（实测会丢包/只执行一部分）。
+     *   改成逐只发明确单条指令 #001PxxxxTxxxx!，每条之间留 2ms。
+     *   注意：逐只下发不再保证多只「同一时刻」启动（旧语义已放弃）。 */
+    servo_err_t first_err = SERVO_OK;
     for (size_t k = 0; k < n; k++) {
         uint16_t p = pwm[k];
         if (p < SERVO_PWM_MIN) p = SERVO_PWM_MIN;
         if (p > SERVO_PWM_MAX) p = SERVO_PWM_MAX;
 
-        int w = snprintf(cmd + off, sizeof(cmd) - (size_t)off,
-                         "#%03uP%04uT%04u!",
-                         (unsigned)ids[k], (unsigned)p, (unsigned)t_ms);
-        if (w < 0 || (size_t)(off + w) >= sizeof(cmd) - 1) return SERVO_ERR_ARG;
-        off += w;
+        servo_err_t e = servo_move(ids[k], p, t_ms);
+        if (e != SERVO_OK && first_err == SERVO_OK) first_err = e;
+        if (k + 1 < n) bus_gap_ms(2);
     }
-    snprintf(cmd + off, sizeof(cmd) - (size_t)off, "}");
-    bus_lock();
-    servo_err_t e = (bus_send(cmd) < 0) ? SERVO_ERR_BUS : SERVO_OK;
-    bus_unlock();
-    return e;
+    return first_err;
 }
 
 servo_err_t servo_broadcast_move(uint16_t pwm, uint16_t t_ms)
@@ -496,56 +499,28 @@ servo_err_t servo_broadcast_move(uint16_t pwm, uint16_t t_ms)
 servo_err_t servo_burst(const uint8_t *ids, const uint16_t *pwm,
                         size_t n, uint16_t t_ms)
 {
-    if (!ids || !pwm || n == 0 || n > 8) return SERVO_ERR_ARG;
-    if (t_ms > SERVO_T_MAX) t_ms = SERVO_T_MAX;
-
-    char cmd[192];
-    int off = snprintf(cmd, sizeof(cmd), "{G0000");
-    for (size_t k = 0; k < n; k++) {
-        uint16_t p = pwm[k];
-        if (p < SERVO_PWM_MIN) p = SERVO_PWM_MIN;
-        if (p > SERVO_PWM_MAX) p = SERVO_PWM_MAX;
-
-        int w = snprintf(cmd + off, sizeof(cmd) - (size_t)off,
-                         "#%03uP%04uT%04u!",
-                         (unsigned)ids[k], (unsigned)p, (unsigned)t_ms);
-        if (w < 0 || (size_t)(off + w) >= sizeof(cmd) - 1) return SERVO_ERR_ARG;
-        off += w;
-    }
-    snprintf(cmd + off, sizeof(cmd) - (size_t)off, "}");
-    bus_lock();
-    servo_err_t e = (bus_send(cmd) < 0) ? SERVO_ERR_BUS : SERVO_OK;
-    bus_unlock();
-    return e;
+    /* ★ 2026-12-29：同 servo_move_sync —— 逐只明确单条指令，不用花括号。 */
+    return servo_move_sync(ids, pwm, n, t_ms);
 }
 
-/* ★ 批量控制命令：用 {} 一条消息同时给四只发同一个控制指令。
+/* 给四只发同一个控制指令（PDPT/PDST/PULR/PULK）。
  *
- * 支持的指令码：
- *   PDPT  暂停（保力矩，可 PDCT 继续）
- *   PDST  停止（松力矩）
- *   PULR  恢复力矩
- *   PULK  释放力矩
- *
- * 为什么必须批量：跳跃时四只**必须同一时刻**停，
- * 逐只发会让它们差 4~10ms 停下 → 连杆别劲 → 卡死。
- *
- * 用 servo_send_raw（不白等回包，这些指令本来也可能不回）。 */
+ * ★ 2026-12-29：不再用 {G0000...} 打包 —— 逐只发单条明文指令、每条间 2ms。
+ *   代价：四只不再严格同一时刻生效（差几毫秒）。旧代码注释里说的
+ *   「必须同一时刻」是设计意图，但用户实测花括号拼接会丢包，已按用户要求改掉。
+ *   用 servo_send_raw（不白等回包，这些指令本来也可能不回）。 */
 bool servo_ctrl_all(const char *code)
 {
-    if (!code || !code[0]) return false;
+    if (!code || !code[0] || strlen(code) > 24) return false;
 
-    char cmd[128];
-    int off = snprintf(cmd, sizeof(cmd), "{G0000");
+    bool ok = true;
     for (uint8_t id = 1; id <= 4; id++) {
-        int w = snprintf(cmd + off, sizeof(cmd) - (size_t)off,
-                         "#%03u%s!", (unsigned)id, code);
-        if (w < 0 || (size_t)(off + w) >= sizeof(cmd) - 2) return false;
-        off += w;
+        char cmd[40];
+        snprintf(cmd, sizeof(cmd), "#%03u%s!", (unsigned)id, code);
+        if (servo_send_raw(cmd) != SERVO_OK) ok = false;
+        if (id < 4) bus_gap_ms(2);
     }
-    snprintf(cmd + off, sizeof(cmd) - (size_t)off, "}");
-
-    return (servo_send_raw(cmd) == SERVO_OK) ? true : false;
+    return ok;
 }
 
 /* 批量暂停（PDPT）：保力矩，位置稳定，可 PDCT 继续 */
@@ -565,45 +540,27 @@ bool servo_relock_all(void){ return servo_ctrl_all("PULR"); }
  *   先 PDST 后 PDCT 是错的：PDST 之后 PDCT 会把剩余行程重新放出来。 */
 bool servo_resume_all(void){ return servo_ctrl_all("PDCT"); }
 
-/* ★ 批量切模式：用 {} 合并，一条总线消息同时切多只，避免逐只等待。
- *
- * 手册 p.25：
- *   「该指令可以叠加同时控制多个舵机。多个指令同时使用时(2个或2个以上叠加)
- *     需要在整条指令前后加 {}，比如:
- *     {G0000#000P1602T1000!#001P2500T0000!#002P1500T1000!}」
- *
- * 为什么必须这样：PMOD 要写 EEPROM，逐只发+等回包会让每次切换耗掉
- * 近 1 秒（servo_fire 的 300ms 等待 + 我们的延时），四只就是 4 秒。
- * 合并成一条后，四只**同一时刻**开始写，总线只花 1ms。
- *
- * modes[0..3] 对应 1~4 号。
- * settle_ms：发完后等多久让 EEPROM 写完（这段时间内**不要发其他指令**）。
- * confident：回传「是否确认成功」；读不回时置 false 但函数仍返回 true
- *            （因为实测读回经常失败，但指令是生效的）。 */
+/* 四只各切不同模式（modes[0..3] 对应 1~4 号）。
+ * ★ 2026-12-29：不用 {G0000...} 打包。逐只发 #001PMODn!，每只发完等 settle_ms
+ *   让这一只写完 EEPROM，再发下一只。
+ *   settle_ms 现在是「每只」的等待时间（以前是整批一次等待）。
+ *   confident：回传「是否至少确认到一只」；读不回时置 false 但函数仍返回 true。 */
 bool servo_set_mode_batch(const uint8_t modes[4], uint16_t settle_ms, bool *confident)
 {
     if (!modes) return false;
     if (confident) *confident = false;
 
-    char cmd[128];
-    int off = snprintf(cmd, sizeof(cmd), "{G0000");
     for (uint8_t id = 1; id <= 4; id++) {
         uint8_t m = modes[id - 1];
         if (m < 1 || m > 8) return false;
-        int w = snprintf(cmd + off, sizeof(cmd) - (size_t)off,
-                         "#%03uPMOD%u!", (unsigned)id, (unsigned)m);
-        if (w < 0 || (size_t)(off + w) >= sizeof(cmd) - 2) return false;
-        off += w;
+
+        char cmd[24];
+        snprintf(cmd, sizeof(cmd), "#%03uPMOD%u!", (unsigned)id, (unsigned)m);
+        if (servo_send_raw(cmd) != SERVO_OK) return false;
+
+        /* 这一只写 EEPROM 期间不要发别的指令 */
+        vTaskDelay(pdMS_TO_TICKS(settle_ms));
     }
-    snprintf(cmd + off, sizeof(cmd) - (size_t)off, "}");
-
-    /* ★ 关键：用 servo_send_raw 而不是 servo_fire —— 后者会白等 300ms 回包。
-     * 一条消息发出去，四只同时开始写 EEPROM。 */
-    if (servo_send_raw(cmd) != SERVO_OK) return false;
-
-    /* 等 EEPROM 写完。这段时间内**绝对不要发其他指令**，
-     * 否则会被正在写 EEPROM 的舵机丢掉 —— 那正是"无响应"的来源。 */
-    vTaskDelay(pdMS_TO_TICKS(settle_ms));
 
     /* 尝试确认（读不到不算失败，只是 confident=false） */
     for (uint8_t id = 1; id <= 4; id++) {

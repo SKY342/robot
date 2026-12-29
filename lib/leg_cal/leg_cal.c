@@ -313,8 +313,12 @@ bool leg_cal_ang_range(uint8_t id, float *lo, float *hi)
     if (!id_ok(id)) return false;
     leg_cal_t c = s[id - 1];
 
-    float a = c.ang_min;    /* 最负 = 收得最高 */
-    float b = c.ang_max;    /* 最正 = 伸得最低 */
+    /* ★ 2026-12-29：按用户要求「不做任何限位」——
+     *   不再用 NVS 里的 ang_min / ang_max 限制角度，只返回由
+     *   零位 + dir + 舵机 PWM 500~2500 推出来的**物理可达范围**。
+     *   ang_min / ang_max 字段仍保留（NVS 结构兼容），但不再参与夹紧。 */
+    float a = -1000.0f;    /* 无零位时的兜底（clamp_deg 要求 LEG_READY，走不到） */
+    float b =  1000.0f;
 
     /* ★ 2026-12-01 修：原来这里假设「向上 = PWM 减小」，对 1 号 dir=-1 是反的。
      *
@@ -370,17 +374,10 @@ uint16_t leg_cal_clamp_deg(uint8_t id, float deg, bool *clamped)
     leg_cal_t c = s[id - 1];
     if (!LEG_READY(c.flags)) return 0;
 
-    /* 用「PWM 能力夹紧后的」角度范围，而不是裸的 ang_min/ang_max */
-    float lo = c.ang_min, hi = c.ang_max;
-    leg_cal_ang_range(id, &lo, &hi);
-
-    bool cl = false;
-    float a = deg;
-    if (a < lo) { a = lo; cl = true; }
-    if (a > hi) { a = hi; cl = true; }
-
-    /* 用夹过的角度算 PWM —— 保证「角度和 PWM 限位是一致的」 */
-    float st = a * LEG_PWM_PER_DEG;
+    /* ★ 2026-12-29：不再用 leg_cal_ang_range() 夹角度（不做任何限位）。
+     *   直接按 deg 换算 PWM；只剩舵机 PWM 500~2500 的硬件量程
+     *   通过 leg_cal_clamp() 夹紧，并通过 clamped 告知。 */
+    float st = deg * LEG_PWM_PER_DEG;
     int steps = (int)((st >= 0.0f) ? (st + 0.5f) : (st - 0.5f));
     int pwm = (int)c.zero_pwm + (int)c.dir * steps + (int)c.trim;
 
@@ -389,7 +386,7 @@ uint16_t leg_cal_clamp_deg(uint8_t id, float deg, bool *clamped)
 
     bool cl2 = false;
     uint16_t out = leg_cal_clamp(id, (uint16_t)pwm, &cl2);
-    if (clamped) *clamped = (cl || cl2);
+    if (clamped) *clamped = cl2;
     return out;
 }
 

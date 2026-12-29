@@ -20,6 +20,10 @@
 #include "driver/gpio.h"
 #include "esp_timer.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // ================================================================
 // 编码器 (AS5600)
 // ================================================================
@@ -123,5 +127,9 @@ void motor_position_hold(int id);
  *   4. SVPWM空间矢量调制 → 三相PWM输出
  */
 void motor_update(int id);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // ESPFOC__HW_LINK_H_

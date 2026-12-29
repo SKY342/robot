@@ -156,15 +156,13 @@ servo_err_t servo_move_rep(uint8_t id, uint16_t pwm, uint16_t t_ms, uint8_t time
  * 注意：同一 ID 重复写在 {} 里手册没说明，需要实测。 */
 servo_err_t servo_send_raw(const char *cmd);
 servo_err_t servo_move_sync(const uint8_t *ids, const uint16_t *pwm,
-                            size_t n, uint16_t t_ms);   /* {G0000#..!#..!} 一条发完 */
+                            size_t n, uint16_t t_ms);   /* ★ 逐只发 #nnnPxxxxTxxxx!（不再 {} 打包） */
 /* 广播：所有舵机一起动。千万别跟在后面读回包，会撞总线。 */
 servo_err_t servo_broadcast_move(uint16_t pwm, uint16_t t_ms);
 
-/* 打包发多条指令（一条 UART 写，同一时刻生效）。
- * 格式：{G0000#001PxxxTxxxx!#002PxxxTxxxx!}
- *
- * 为什么需要：同一条腿的两个舵机是连杆耦合的，逐个发会互相顶死，
- * 必须同一条总线消息里同时下发。释放力矩 / 恢复力矩 / 定位都一样。 */
+/* 多条移动指令。★ 2026-12-29：不再用 {G0000...} 花括号打包（用户实测会丢包），
+ * 改成逐只发明确单条指令 #001PxxxxTxxxx!，每条之间 2ms。
+ * ⚠ 因此不再保证多只「同一时刻」启动。 */
 servo_err_t servo_burst(const uint8_t *ids, const uint16_t *pwm,
                         size_t n, uint16_t t_ms);
 
@@ -184,31 +182,22 @@ servo_err_t servo_burst(const uint8_t *ids, const uint16_t *pwm,
 #define SERVO_MOTOR_CW_SECS    7     /* 顺，T=秒数 */
 #define SERVO_MOTOR_CCW_SECS   8     /* 逆，T=秒数 */
 
-/* 切四只舵机的模式（**一条打包消息同时切**，比逐个快 4 倍）。
+/* 切四只舵机的模式（逐只发 + 每只 settle_ms，见 servo_set_mode_each）。
  * 返回 true = 四只都确认切成功。 */
 bool servo_set_mode_all(uint8_t mode, uint16_t settle_ms);
 
-/* ★ 批量控制命令：一条 {} 消息同时给四只发同一指令（PDPT/PDST/PULR/PULK）。
- *
- * 为什么必须批量：跳跃时四只**必须在同一时刻**停止，
- * 逐只发会让它们差 4~10ms → 连杆别劲 → 卡死。 */
+/* 给四只发同一指令（PDPT/PDST/PULR/PULK）。
+ * ★ 2026-12-29：不再用 {} 打包 —— 逐只发单条明文指令（每条间 2ms）。 */
 bool servo_ctrl_all(const char *code);
 bool servo_pause_all(void);    /* PDPT 保力矩暂停 */
 bool servo_stop_all(void);     /* PDST 松力矩停止 */
 bool servo_relock_all(void);   /* PULR 恢复力矩 */
 bool servo_resume_all(void);   /* PDCT 继续（解除 PDPT 暂停，会跑完剩余行程） */
 
-/* ★ 批量切模式：用 {} 合并成**一条总线消息**，四只同时开始写 EEPROM。
- *
- * 为什么不逐只发：
- *   servo_fire() 发完会等 300ms 收不到回包的超时，加上我们的 settle，
- *   每只近 1 秒、四只 4 秒 —— 这就是跳跃"切模式后无响应"的主因。
- *   合并成一条后总线只花 1ms，四只同时写。
- *
- * settle_ms 期间**不要发任何其他指令**（舵机在写 EEPROM 会丢指令）。
- *
- * 返回 true = 指令已发出且没有明确失败（读不回不等于失败）。
- * confident 回传是否真的读到确认。 */
+/* 四只各切不同模式（modes[0..3] 对应 1~4 号）。
+ * ★ 2026-12-29：不再用 {G0000...} 打包 —— 逐只发 #001PMODn!，
+ * 每只发完等 settle_ms（现在是「每只」的等待）再发下一只。
+ * 返回 true = 没有明确失败（读不回不等于失败）；confident = 至少确认到一只。 */
 bool servo_set_mode_batch(const uint8_t modes[4], uint16_t settle_ms, bool *confident);
 
 /* 四只各切不同模式（方向相反时用）。modes[0..3] 对应 1~4 号。

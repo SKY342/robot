@@ -48,8 +48,6 @@
 #define GYRO_XOUT_H   0x43
 #define WHO_AM_I      0x75
 
-static const char *TAG = "MPU6050_SW";
-
 // 滑动平均窗口大小（越大越平滑，但响应越慢）
 #define SMA_WINDOW 5
 

@@ -223,7 +223,13 @@ bool leg_no_collision(float ang_a, float ang_b, float *out_min_mm)
     }
 
     if (out_min_mm) *out_min_mm = best;
+#if LEG_IK_COLLISION_REJECT
     return (best >= 0.0f);
+#else
+    /* ★ 2026-12-29：不做任何限位 —— 间隙仍算出并回传（out_min_mm 可看），
+     *   但不再用间隙拒绝姿态。要做旧行为把 LEG_IK_COLLISION_REJECT 置 1。 */
+    return true;
+#endif
 }
 
 bool leg_ik_height_sym(float height_mm, float *ang)

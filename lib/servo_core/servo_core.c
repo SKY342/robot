@@ -404,7 +404,7 @@ void servo_page_zero(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -671,7 +671,7 @@ void servo_page_center(void)
     printf("建议顺序：\n");
     printf("  1) 按 a 让四只各自回自己的零位\n");
     printf("  2) 在这个位置装腿（舵盘齿纹尽量对齐零位）\n");
-    printf("  3) 回 [9] 腿部标定页，对每只按 z 记零位（实测值覆盖上面的数）\n");
+    printf("  3) 腿部零位保存在 leg_cal(NVS)；本菜单已不再挂 [9] 标定页\n");
     printf("注意：装完腿，之前的零位全部作废，必须重新记！\n\n");
 
     for (;;) {
@@ -683,7 +683,7 @@ void servo_page_center(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -717,7 +717,7 @@ void servo_page_center(void)
                     printf("     %u 号没应答\n", (unsigned)id);
                 }
             }
-            printf("  现在可以装腿了。装完记得回 [9] 重新记零位。\n");
+            printf("  现在可以装腿了。装完若零位变了，需要重新标定 leg_cal 的零位。\n");
             continue;
         }
 
@@ -853,7 +853,7 @@ void servo_page_mode(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -1280,7 +1280,7 @@ void servo_page_jump1(void)
         char k;
         if (!console_read_key(&k, 3600000)) continue;
 
-        if (k == 'q') { printf("  -> 退回主菜单\n"); return; }
+        if (k == 'q') { printf("  -> 返回\n"); return; }
 
         if (k >= '1' && k <= '4') {
             s_jump_sel = (uint8_t)(k - '0');
@@ -1747,7 +1747,7 @@ void servo_page_probe(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -2031,7 +2031,7 @@ void servo_page_tune(void)
         char k;
         if (!console_read_key(&k, 3600000)) continue;
 
-        if (k == 'q') { printf("  -> 退回主菜单\n"); return; }
+        if (k == 'q') { printf("  -> 返回\n"); return; }
 
         if (k >= '1' && k <= '4') {
             sel = (uint8_t)(k - '0');
@@ -2334,7 +2334,7 @@ void servo_page_service(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -2418,7 +2418,7 @@ void servo_page_ble(void)
         }
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 
@@ -2554,7 +2554,7 @@ void servo_page_jump(void)
         if (!console_read_key(&k, 3600000)) continue;
 
         if (k == 'q') {
-            printf("  -> 退回主菜单\n");
+            printf("  -> 返回\n");
             return;
         }
 

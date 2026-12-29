@@ -107,20 +107,17 @@ static leg_m_ret_t apply_angles(int leg, float aa, float ab)
     uint8_t a = k_leg[leg][0];
     uint8_t b = k_leg[leg][1];
 
-    /* 1) 碰撞判定 —— 唯一的姿态硬边界 */
-    float margin = 0.0f;
-    if (!leg_no_collision(aa, ab, &margin)) {
-        return LEG_M_ERR_COLLISION;
-    }
+    /* ★ 2026-12-29：按用户要求「不做任何限位」—— 碰撞拒绝删除；
+     *   leg_cal_clamp_deg() 也不再按 ang_min/ang_max 夹角度，
+     *   只剩舵机 PWM 500~2500 的硬件量程。 */
 
-    /* 2) 角度 → PWM（内部会按 PWM 500~2500 量程夹）。
-     *    先确认标定数据齐（零位/方向/上下限都有），否则 clamp_deg 会返回 0。 */
+    /* 角度 → PWM（标定数据不齐时 clamp_deg 返回 0） */
     bool ca = false, cb = false;
     uint16_t pa = leg_cal_clamp_deg(a, aa, &ca);
     uint16_t pb = leg_cal_clamp_deg(b, ab, &cb);
     if (pa == 0 || pb == 0) return LEG_M_ERR_ARG;
 
-    /* 3) 打包同时下发（同腿两只必须同时，否则连杆别劲） */
+    /* 逐只发单条定位指令（servo_burst 内部已不用 {} 打包） */
     uint8_t  ids[2] = { a, b };
     uint16_t pws[2] = { pa, pb };
     servo_burst(ids, pws, 2, MOVE_T_MS);
@@ -147,18 +144,11 @@ static leg_m_ret_t apply_angles(int leg, float aa, float ab)
     return LEG_M_OK;
 }
 
-/* 把 W 目标夹进粗兜底，再逆解并执行 */
+/* 逆解 W 目标并执行。★ 2026-12-29：不再做高度/水平兜底夹紧
+ * （会改写用户给的目标；用户明确要求不做任何限位）。
+ * 够不够得着由逆解决定：无解就返回 LEG_M_ERR_IK。 */
 static leg_m_ret_t apply_w(int leg, float x, float y)
 {
-    /* 粗兜底：明显离谱才拒绝 */
-    float h = LEG_WHEEL_R - y;
-    if (h < LEG_MOTION_H_MIN) h = LEG_MOTION_H_MIN;
-    if (h > LEG_MOTION_H_MAX) h = LEG_MOTION_H_MAX;
-    y = LEG_WHEEL_R - h;
-
-    if (x >  LEG_MOTION_X_MAX) x =  LEG_MOTION_X_MAX;
-    if (x < -LEG_MOTION_X_MAX) x = -LEG_MOTION_X_MAX;
-
     s_state[leg].x = x;
     s_state[leg].y = y;
 
@@ -220,8 +210,6 @@ float leg_motion_height(int leg)
 
 leg_m_ret_t leg_motion_set_height(float h_mm)
 {
-    if (h_mm < LEG_MOTION_H_MIN || h_mm > LEG_MOTION_H_MAX) return LEG_M_ERR_ARG;
-
     /* 两腿都从实测出发，再各自设到同一高度 */
     if (!resync(0) || !resync(1)) return LEG_M_ERR_READBACK;
 
@@ -234,7 +222,6 @@ leg_m_ret_t leg_motion_set_height(float h_mm)
 leg_m_ret_t leg_motion_set_leg_height(int leg, float h_mm)
 {
     if (!leg_ok(leg)) return LEG_M_ERR_ARG;
-    if (h_mm < LEG_MOTION_H_MIN || h_mm > LEG_MOTION_H_MAX) return LEG_M_ERR_ARG;
 
     if (!resync(leg)) return LEG_M_ERR_READBACK;
     return apply_w(leg, s_state[leg].x, LEG_WHEEL_R - h_mm);
@@ -257,8 +244,6 @@ leg_m_ret_t leg_motion_set_leg_angles(int leg, float ang_a, float ang_b)
 
 leg_m_ret_t leg_motion_set_sym_angles(float ang)
 {
-    if (ang < LEG_MOTION_ANG_MIN || ang > LEG_MOTION_ANG_MAX) return LEG_M_ERR_ARG;
-
     leg_m_ret_t r = apply_angles(0, ang, ang);
     if (r != LEG_M_OK) return r;
     return apply_angles(1, ang, ang);
@@ -415,21 +400,23 @@ static bool jump_wait(uint16_t ms)
 static void jump_goto_sym_fast(float deg, uint16_t t_ms)
 {
     bool ignored = false;
-    uint16_t p1 = leg_cal_clamp_deg(1, deg, &ignored);
-    uint16_t p2 = leg_cal_clamp_deg(2, deg, &ignored);
-    uint16_t p3 = leg_cal_clamp_deg(3, deg, &ignored);
-    uint16_t p4 = leg_cal_clamp_deg(4, deg, &ignored);
-    if (p1 == 0 || p2 == 0 || p3 == 0 || p4 == 0) {
-        printf("  [!] 标定数据不全，跳过角度 %.0f°\n", deg);
-        return;
+    uint16_t pw[4];
+
+    for (int i = 0; i < 4; i++) {
+        pw[i] = leg_cal_clamp_deg((uint8_t)(i + 1), deg, &ignored);
+        if (pw[i] == 0) {
+            printf("  [!] 标定数据不全，跳过角度 %.0f°\n", deg);
+            return;
+        }
     }
 
-    char cmd[160];
-    snprintf(cmd, sizeof(cmd),
-             "{G0000#001P%04uT%04u!#002P%04uT%04u!#003P%04uT%04u!#004P%04uT%04u!}",
-             (unsigned)p1, (unsigned)t_ms, (unsigned)p2, (unsigned)t_ms,
-             (unsigned)p3, (unsigned)t_ms, (unsigned)p4, (unsigned)t_ms);
-    servo_send_raw(cmd);
+    /* ★ 2026-12-29：不再用 {G0000...} 打包 —— 逐只发 #00nPxxxxTxxxx! */
+    for (int i = 0; i < 4; i++) {
+        char cmd[32];
+        snprintf(cmd, sizeof(cmd), "#%03uP%04uT%04u!",
+                 (unsigned)(i + 1), (unsigned)pw[i], (unsigned)t_ms);
+        servo_send_raw(cmd);
+    }
 
     (void)jump_wait((uint16_t)(t_ms + 100));
 }
@@ -543,14 +530,13 @@ static void jump_back_to_servo_mode(void)
     vTaskDelay(pdMS_TO_TICKS(60));
 
     /* 批量切回舵机模式 1 */
-    char cmd[128];
-    int off = snprintf(cmd, sizeof(cmd), "{G0000");
+    /* ★ 2026-12-29：不用 {G0000...} 打包 —— 逐只发 #00nPMOD1!，每条间隔 30ms */
     for (uint8_t id = 1; id <= 4; id++) {
-        off += snprintf(cmd + off, sizeof(cmd) - (size_t)off,
-                        "#%03uPMOD1!", (unsigned)id);
+        char cmd[24];
+        snprintf(cmd, sizeof(cmd), "#%03uPMOD1!", (unsigned)id);
+        servo_send_raw(cmd);
+        vTaskDelay(pdMS_TO_TICKS(30));
     }
-    snprintf(cmd + off, sizeof(cmd) - (size_t)off, "}");
-    servo_send_raw(cmd);
 
     /* 等 EEPROM 写完（给足 800ms） */
     vTaskDelay(pdMS_TO_TICKS(800));

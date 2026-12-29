@@ -28,11 +28,11 @@ extern "C" {
  * ============================================================ */
 
 #define LEG_MOTION_LEGS        2
-#define LEG_MOTION_ANG_MIN  (-100.0f)   /* 上层可传的角度范围（真实边界更宽） */
+#define LEG_MOTION_ANG_MIN  (-100.0f)   /* 仅约定值：★ 2026-12-29 起不再强制（不做任何限位） */
 #define LEG_MOTION_ANG_MAX   160.0f
-#define LEG_MOTION_H_MIN      60.0f     /* 车身高度兜底 */
-#define LEG_MOTION_H_MAX     200.0f
-#define LEG_MOTION_X_MAX     140.0f     /* 轮心水平偏移兜底 */
+#define LEG_MOTION_H_MIN      60.0f     /* 仅约定值：不再强制 */
+#define LEG_MOTION_H_MAX     200.0f     /* 仅约定值：不再强制 */
+#define LEG_MOTION_X_MAX     140.0f     /* 仅约定值：不再强制 */
 #define LEG_MOTION_HOME_H    100.6f     /* 回零位后的车身高度（腿角 0°，R=32.5） */
 
 /* 失败原因码 */
