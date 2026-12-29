@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 
 #include "console_io.h"
 #include "servo_bus.h"
@@ -147,7 +148,9 @@ static void cmd_watchdog_task(void *arg)
 extern "C" void app_main(void)
 {
     /* ---------- 2026-12-28 公共初始化：蓝牙常开 + 蓝牙串口 ---------- */
-    console_init();              /* stdout 无缓冲 + 按键任务（console_inject 依赖它） */
+    console_init();
+    printf("\n[boot] reset reason=%d (1=poweron 3=sw 4=panic 5=intwdt 6=taskwdt 7=wdt 9=brownout 10=sdio 11=usb)\n",
+           (int)esp_reset_reason());              /* stdout 无缓冲 + 按键任务（console_inject 依赖它） */
     ble_link_init();             /* NimBLE：WheelFoot_Servo，服务 FFE0 */
     ble_serial_init();           /* ★ FFE3/FFE4 蓝牙串口透传 + stdout 镜像 */
 

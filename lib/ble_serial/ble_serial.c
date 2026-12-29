@@ -182,7 +182,7 @@ void ble_serial_init(void)
 
     /* 1) 输出：发送任务（FFE3 Notify 镜像） */
     if (s_out_task == NULL) {
-        xTaskCreate(out_task, "bleser", 3072, NULL, 3, &s_out_task);
+        xTaskCreate(out_task, "bleser", 4096, NULL, 3, &s_out_task);
     }
 
     /* 3) stdout 镜像：注册 tee VFS，然后把 stdout 指过去 */
