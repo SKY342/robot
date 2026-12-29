@@ -59,3 +59,7 @@ Desktop.ini
 .dsh-matlab/
 # 2026-12-20 目录权限修复留下的备份/回滚脚本（不属于工程代码）
 .acl-recovery/
+
+# 2026-12-29 本轮备份/构建日志
+backup_*/
+build_*.log
